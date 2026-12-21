@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ons.audioplayer.model.DefaultEqualizerPresets
 import com.ons.audioplayer.model.EqualizerState
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +41,8 @@ fun EqualizerSheet(
     onBassBoostChange: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -55,11 +58,11 @@ fun EqualizerSheet(
             ) {
                 Column {
                     Text(
-                        text = "معادل الصوت (Equalizer)",
+                        text = strings.eqTitle,
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
-                        text = if (state.enabled) "مفعّل على الصوت الحالي" else "معطّل (الصوت الأصلي)",
+                        text = if (state.enabled) strings.eqActiveDesc else strings.eqOffDesc,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -73,7 +76,7 @@ fun EqualizerSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "إعدادات جاهزة",
+                text = strings.eqPresetsLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -87,7 +90,7 @@ fun EqualizerSheet(
                     FilterChip(
                         selected = state.enabled && state.presetId == preset.id,
                         onClick = { onSelectPreset(preset.id) },
-                        label = { Text(preset.nameAr) },
+                        label = { Text(strings.presetName(preset.id)) },
                     )
                 }
             }
@@ -104,7 +107,7 @@ fun EqualizerSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "نطاقات التردد (5-Band)",
+                        text = strings.eqBandsLabel,
                         style = MaterialTheme.typography.labelLarge,
                     )
                     state.bandLevelsMb.forEachIndexed { index, levelMb ->
@@ -146,7 +149,7 @@ fun EqualizerSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("تعزيز العمق الصوتي (Bass Boost)", style = MaterialTheme.typography.labelLarge)
+                        Text(strings.bassBoostLabel, style = MaterialTheme.typography.labelLarge)
                         Text(
                             text = "${(state.bassBoostStrength / 10)}%",
                             style = MaterialTheme.typography.labelMedium,

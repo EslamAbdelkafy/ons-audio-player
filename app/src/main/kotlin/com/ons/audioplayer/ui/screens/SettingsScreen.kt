@@ -18,9 +18,11 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,35 +37,161 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ons.audioplayer.data.OnsDatabase
 import com.ons.audioplayer.data.UserPreferences
+import com.ons.audioplayer.model.AppLanguage
+import com.ons.audioplayer.model.PlayerLayoutStyle
 import com.ons.audioplayer.model.ThemeMode
 import com.ons.audioplayer.model.VisualizerStyle
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
     importedSources: List<OnsDatabase.ImportedSource>,
     isLiveVisualizer: Boolean,
+    hasNotificationPermission: Boolean,
+    hasOverlayPermission: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectPlayerLayout: (PlayerLayoutStyle) -> Unit,
     onSelectVisualizerStyle: (VisualizerStyle) -> Unit,
+    onToggleInAppIsland: (Boolean) -> Unit,
+    onToggleFloatingIsland: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onToggleHideShortClips: (Boolean) -> Unit,
+    onToggleHideWhatsApp: (Boolean) -> Unit,
     onRescanLibrary: () -> Unit,
     onImportFolder: () -> Unit,
     onRemoveSource: (String) -> Unit,
     onOpenEqualizer: () -> Unit,
     onRequestLiveVisualizerPermission: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("الإعدادات", style = MaterialTheme.typography.headlineMedium)
+            Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium)
+        }
+
+        // Language Selection
+        item {
+            SettingsCard(title = strings.languageSection) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilterChip(
+                        selected = preferences.language == AppLanguage.ARABIC,
+                        onClick = { onSelectLanguage(AppLanguage.ARABIC) },
+                        label = { Text(strings.arabicLabel) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = preferences.language == AppLanguage.ENGLISH,
+                        onClick = { onSelectLanguage(AppLanguage.ENGLISH) },
+                        label = { Text(strings.englishLabel) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Notifications & Dynamic Island
+        item {
+            SettingsCard(title = strings.dynamicIslandSection) {
+                // Notification status
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.notificationsTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (hasNotificationPermission) strings.notificationsGrantedSub else strings.notificationsDeniedSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!hasNotificationPermission) {
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(onClick = onRequestNotificationPermission) {
+                            Icon(Icons.Rounded.NotificationsActive, null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.enableNotifications)
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // In-app Dynamic Island
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.inAppIslandTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = strings.inAppIslandSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = preferences.inAppIslandEnabled,
+                        onCheckedChange = onToggleInAppIsland,
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // System-wide Floating Dynamic Island
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.floatingIslandTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = strings.floatingIslandSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = preferences.floatingIslandEnabled && hasOverlayPermission,
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !hasOverlayPermission) {
+                                onRequestOverlayPermission()
+                            } else {
+                                onToggleFloatingIsland(wantEnable)
+                            }
+                        },
+                    )
+                }
+
+                if (!hasOverlayPermission) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onRequestOverlayPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(strings.grantOverlayPermission)
+                    }
+                }
+            }
         }
 
         // Theme Mode
         item {
-            SettingsCard(title = "المظهر (الوضع الليلي والنهاري)") {
+            SettingsCard(title = strings.themeSection) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -72,15 +200,32 @@ fun SettingsScreen(
                         FilterChip(
                             selected = preferences.themeMode == mode,
                             onClick = { onSelectTheme(mode) },
-                            label = {
-                                Text(
-                                    text = when (mode) {
-                                        ThemeMode.DARK -> "ليلي"
-                                        ThemeMode.LIGHT -> "نهاري"
-                                        ThemeMode.SYSTEM -> "تلقائي"
-                                    },
-                                )
-                            },
+                            label = { Text(strings.label(mode)) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Now Playing Controls Layout Style (Spacious vs Compact)
+        item {
+            SettingsCard(title = strings.playerLayoutSection) {
+                Text(
+                    text = strings.playerLayoutHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PlayerLayoutStyle.entries.forEach { layout ->
+                        FilterChip(
+                            selected = preferences.playerLayoutStyle == layout,
+                            onClick = { onSelectPlayerLayout(layout) },
+                            label = { Text(strings.label(layout)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -90,9 +235,9 @@ fun SettingsScreen(
 
         // Visualizer & Equalizer
         item {
-            SettingsCard(title = "الصوت والمؤثرات البصرية") {
+            SettingsCard(title = strings.audioAndVisualSection) {
                 Text(
-                    text = "نمط المؤثر البصري (Visualizer)",
+                    text = strings.visualizerStyleLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -105,7 +250,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = preferences.visualizerStyle == style,
                             onClick = { onSelectVisualizerStyle(style) },
-                            label = { Text(style.labelAr) },
+                            label = { Text(strings.label(style)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -121,7 +266,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Equalizer, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("فتح المعادل")
+                        Text(strings.openEqualizer)
                     }
                     if (!isLiveVisualizer) {
                         OutlinedButton(
@@ -130,7 +275,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.GraphicEq, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("تفعيل الطيف الحي")
+                            Text(strings.enableLiveSpectrum)
                         }
                     }
                 }
@@ -139,16 +284,16 @@ fun SettingsScreen(
 
         // Library Options
         item {
-            SettingsCard(title = "المكتبة الصوتية") {
+            SettingsCard(title = strings.librarySection) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("إخفاء المقاطع القصيرة جداً", style = MaterialTheme.typography.titleSmall)
+                        Text(strings.hideShortClipsTitle, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "إخفاء الملفات الأقل من 15 ثانية (مثل نغمات الإشعارات)",
+                            text = strings.hideShortClipsSub,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -156,6 +301,25 @@ fun SettingsScreen(
                     Switch(
                         checked = preferences.hideShortClips,
                         onCheckedChange = onToggleHideShortClips,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.hideWhatsAppTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = strings.hideWhatsAppSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = preferences.hideWhatsAppAudio,
+                        onCheckedChange = onToggleHideWhatsApp,
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -169,7 +333,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.CreateNewFolder, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("استيراد مجلد")
+                        Text(strings.importFolder)
                     }
                     OutlinedButton(
                         onClick = onRescanLibrary,
@@ -177,7 +341,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Refresh, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("إعادة الفحص")
+                        Text(strings.rescan)
                     }
                 }
             }
@@ -187,7 +351,7 @@ fun SettingsScreen(
         if (importedSources.isNotEmpty()) {
             item {
                 Text(
-                    text = "المجلدات والملفات المستوردة (${importedSources.size})",
+                    text = strings.importedSourcesTitle(importedSources.size),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -205,7 +369,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(src.displayName, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = if (src.sourceType == "FOLDER") "مجلد مستورد" else "ملف صوتي مستورد",
+                                text = if (src.sourceType == "FOLDER") strings.importedFolderType else strings.importedFileType,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -213,7 +377,7 @@ fun SettingsScreen(
                         IconButton(onClick = { onRemoveSource(src.uri) }) {
                             Icon(
                                 Icons.Rounded.Delete,
-                                contentDescription = "إزالة المصدر",
+                                contentDescription = strings.delete,
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -224,15 +388,15 @@ fun SettingsScreen(
 
         // About Card
         item {
-            SettingsCard(title = "عن تطبيق أُنس") {
+            SettingsCard(title = strings.aboutSection) {
                 Text(
-                    text = "أُنس — مشغّل صوتيات وملفات MP3 عصري وهادئ لأندرويد، يدعم التشغيل بالخلفية، قوائم الاستماع، قراءة بيانات ID3، الكلمات المتزامنة (.lrc)، معادل الصوت بـ 5 ترددات، وتغيير سرعة التشغيل.",
+                    text = strings.aboutDesc,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "الإصدار 1.0.0",
+                    text = strings.versionLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,

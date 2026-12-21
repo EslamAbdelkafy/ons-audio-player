@@ -1,7 +1,9 @@
 package com.ons.audioplayer.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +63,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ons.audioplayer.data.LyricsParser
+import com.ons.audioplayer.model.PlayerLayoutStyle
 import com.ons.audioplayer.model.PlayerUiState
 import com.ons.audioplayer.model.RepeatModeUi
 import com.ons.audioplayer.model.Track
@@ -83,19 +85,21 @@ import com.ons.audioplayer.model.VisualizerStyle
 import com.ons.audioplayer.model.formatDuration
 import com.ons.audioplayer.ui.components.AlbumArtBox
 import com.ons.audioplayer.ui.components.AudioVisualizerCanvas
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 import com.ons.audioplayer.ui.theme.RoseFavorite
 import java.util.Locale
 
-private enum class NowPlayingPanel(val labelAr: String) {
-    ARTWORK("المشغّل"),
-    LYRICS("الكلمات / النص"),
-    QUEUE("قائمة الانتظار"),
+private enum class NowPlayingPanel {
+    ARTWORK,
+    LYRICS,
+    QUEUE,
 }
 
 @Composable
 fun NowPlayingScreen(
     state: PlayerUiState,
     visualizerStyle: VisualizerStyle,
+    layoutStyle: PlayerLayoutStyle,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -115,7 +119,9 @@ fun NowPlayingScreen(
     onJumpToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onShowTrackInfo: (Track) -> Unit,
+    onEditTrack: (Track) -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     val track = state.currentTrack ?: return
     var activePanel by remember { mutableStateOf(NowPlayingPanel.ARTWORK) }
     var showSpeedDialog by remember { mutableStateOf(false) }
@@ -125,16 +131,17 @@ fun NowPlayingScreen(
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(0f) }
 
+    // Back inside NowPlaying steps back from Lyrics/Queue -> Artwork -> Collapse
+    BackHandler(enabled = true) {
+        if (activePanel != NowPlayingPanel.ARTWORK) {
+            activePanel = NowPlayingPanel.ARTWORK
+        } else {
+            onCollapse()
+        }
+    }
+
     val durationMs = state.durationMs.coerceAtLeast(1L)
     val displayedPositionMs = if (isDraggingSlider) sliderPosition.toLong() else state.positionMs
-
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.background,
-        ),
-    )
 
     if (showSpeedDialog) {
         SpeedPickerDialog(
@@ -169,16 +176,21 @@ fun NowPlayingScreen(
         )
     }
 
-    Box(
+    Surface(
+        color = MaterialTheme.colorScheme.background,
         modifier = Modifier
             .fillMaxSize()
-            .background(bgBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -193,14 +205,14 @@ fun NowPlayingScreen(
                 IconButton(onClick = onCollapse) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "تصغير المشغّل",
+                        contentDescription = strings.back,
                         modifier = Modifier.size(30.dp),
                     )
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "قيد الاستماع الآن",
+                        text = strings.nowPlayingHeader,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -213,8 +225,13 @@ fun NowPlayingScreen(
                     )
                 }
 
-                IconButton(onClick = { onShowTrackInfo(track) }) {
-                    Icon(Icons.Rounded.Info, contentDescription = "معلومات الملف")
+                Row {
+                    IconButton(onClick = { onEditTrack(track) }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = strings.editFile)
+                    }
+                    IconButton(onClick = { onShowTrackInfo(track) }) {
+                        Icon(Icons.Rounded.Info, contentDescription = strings.trackDetails)
+                    }
                 }
             }
 
@@ -224,15 +241,20 @@ fun NowPlayingScreen(
                 modifier = Modifier.padding(bottom = 10.dp),
             ) {
                 NowPlayingPanel.entries.forEach { panel ->
+                    val label = when (panel) {
+                        NowPlayingPanel.ARTWORK -> strings.panelPlayer
+                        NowPlayingPanel.LYRICS -> strings.panelLyrics
+                        NowPlayingPanel.QUEUE -> strings.panelQueue
+                    }
                     FilterChip(
                         selected = activePanel == panel,
                         onClick = { activePanel = panel },
-                        label = { Text(panel.labelAr) },
+                        label = { Text(label) },
                     )
                 }
             }
 
-            // Main center content area
+            // Center content
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,10 +278,10 @@ fun NowPlayingScreen(
                                 iconSize = 68.dp,
                             )
 
-                            // Visualizer container
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(86.dp)
@@ -287,7 +309,7 @@ fun NowPlayingScreen(
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
                                         ) {
                                             Text(
-                                                text = visualizerStyle.labelAr,
+                                                text = strings.label(visualizerStyle),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                             )
@@ -301,7 +323,7 @@ fun NowPlayingScreen(
                                                     .clickable(onClick = onRequestLiveVisualizerPermission),
                                             ) {
                                                 Text(
-                                                    text = "طيف حي",
+                                                    text = strings.liveSpectrum,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -358,14 +380,13 @@ fun NowPlayingScreen(
                 IconButton(onClick = { onToggleFavorite(track) }) {
                     Icon(
                         imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "المفضلة",
+                        contentDescription = strings.favorites,
                         tint = if (track.isFavorite) RoseFavorite else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(26.dp),
                     )
                 }
             }
 
-            // Seek Slider & Time labels
             Slider(
                 value = displayedPositionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
                 onValueChange = {
@@ -395,109 +416,261 @@ fun NowPlayingScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(if (layoutStyle == PlayerLayoutStyle.SPACIOUS) 14.dp else 8.dp))
 
-            // Main Transport Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onToggleShuffle) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "تشغيل عشوائي",
-                        tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onSkipPrevious) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "السابق",
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-                IconButton(onClick = { onSeekRelative(-10_000L) }) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "رجوع 10 ثواني")
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(66.dp),
+            if (layoutStyle == PlayerLayoutStyle.SPACIOUS) {
+                // Spacious, uncluttered layout: 5 large main playback controls with generous spacing
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onTogglePlayPause) {
+                    IconButton(
+                        onClick = onSkipPrevious,
+                        modifier = Modifier.size(52.dp),
+                    ) {
                         Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "إيقاف مؤقت" else "تشغيل",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(34.dp),
+                            Icons.Rounded.SkipPrevious,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSeekRelative(-10_000L) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Replay10,
+                            contentDescription = null,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 10.dp,
+                        modifier = Modifier.size(76.dp),
+                    ) {
+                        IconButton(onClick = onTogglePlayPause) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { onSeekRelative(10_000L) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Forward10,
+                            contentDescription = null,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp),
                         )
                     }
                 }
 
-                IconButton(onClick = { onSeekRelative(10_000L) }) {
-                    Icon(Icons.Rounded.Forward10, contentDescription = "تقديم 10 ثواني")
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Roomy secondary controls bar (Shuffle, Repeat, Speed, Equalizer, Sleep Timer)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SpaciousActionButton(
+                            icon = Icons.Rounded.Shuffle,
+                            label = if (state.shuffleEnabled) "ON" else "OFF",
+                            active = state.shuffleEnabled,
+                            onClick = onToggleShuffle,
+                        )
+                        val repeatIcon = when (state.repeatMode) {
+                            RepeatModeUi.ONE -> Icons.Rounded.RepeatOne
+                            else -> Icons.Rounded.Repeat
+                        }
+                        SpaciousActionButton(
+                            icon = repeatIcon,
+                            label = when (state.repeatMode) {
+                                RepeatModeUi.OFF -> "—"
+                                RepeatModeUi.ALL -> "∞"
+                                RepeatModeUi.ONE -> "1"
+                            },
+                            active = state.repeatMode != RepeatModeUi.OFF,
+                            onClick = onCycleRepeat,
+                        )
+                        SpaciousActionButton(
+                            icon = Icons.Rounded.Speed,
+                            label = String.format(Locale.US, "%.2gx", state.playbackSpeed),
+                            active = state.playbackSpeed != 1.0f,
+                            onClick = { showSpeedDialog = true },
+                        )
+                        SpaciousActionButton(
+                            icon = Icons.Rounded.Equalizer,
+                            label = strings.equalizerLabel,
+                            active = state.equalizer.enabled,
+                            onClick = onOpenEqualizer,
+                        )
+                        SpaciousActionButton(
+                            icon = Icons.Rounded.Bedtime,
+                            label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: strings.sleepTimerLabel,
+                            active = state.sleepTimerRemainingMs != null,
+                            onClick = { showSleepDialog = true },
+                        )
+                    }
                 }
-                IconButton(onClick = onSkipNext) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "التالي",
-                        modifier = Modifier.size(32.dp),
+            } else {
+                // Classic Compact Layout
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onToggleShuffle) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = strings.shufflePlay,
+                            tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = onSkipPrevious) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(32.dp))
+                    }
+                    IconButton(onClick = { onSeekRelative(-10_000L) }) {
+                        Icon(Icons.Rounded.Replay10, contentDescription = null)
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(66.dp),
+                    ) {
+                        IconButton(onClick = onTogglePlayPause) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = { onSeekRelative(10_000L) }) {
+                        Icon(Icons.Rounded.Forward10, contentDescription = null)
+                    }
+                    IconButton(onClick = onSkipNext) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(32.dp))
+                    }
+                    IconButton(onClick = onCycleRepeat) {
+                        val (icon, tint) = when (state.repeatMode) {
+                            RepeatModeUi.OFF -> Icons.Rounded.Repeat to MaterialTheme.colorScheme.onSurfaceVariant
+                            RepeatModeUi.ALL -> Icons.Rounded.Repeat to MaterialTheme.colorScheme.primary
+                            RepeatModeUi.ONE -> Icons.Rounded.RepeatOne to MaterialTheme.colorScheme.primary
+                        }
+                        Icon(icon, contentDescription = strings.label(state.repeatMode), tint = tint)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    UtilityPill(
+                        icon = Icons.Rounded.Speed,
+                        label = String.format(Locale.US, "%.2gx", state.playbackSpeed),
+                        active = state.playbackSpeed != 1.0f,
+                        onClick = { showSpeedDialog = true },
+                    )
+                    UtilityPill(
+                        icon = Icons.Rounded.Equalizer,
+                        label = strings.equalizerLabel,
+                        active = state.equalizer.enabled,
+                        onClick = onOpenEqualizer,
+                    )
+                    UtilityPill(
+                        icon = Icons.Rounded.Bedtime,
+                        label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: strings.sleepTimerLabel,
+                        active = state.sleepTimerRemainingMs != null,
+                        onClick = { showSleepDialog = true },
+                    )
+                    UtilityPill(
+                        icon = Icons.Rounded.Lyrics,
+                        label = strings.lyricsLabel,
+                        active = activePanel == NowPlayingPanel.LYRICS,
+                        onClick = {
+                            activePanel = if (activePanel == NowPlayingPanel.LYRICS) {
+                                NowPlayingPanel.ARTWORK
+                            } else {
+                                NowPlayingPanel.LYRICS
+                            }
+                        },
                     )
                 }
-                IconButton(onClick = onCycleRepeat) {
-                    val (icon, tint) = when (state.repeatMode) {
-                        RepeatModeUi.OFF -> Icons.Rounded.Repeat to MaterialTheme.colorScheme.onSurfaceVariant
-                        RepeatModeUi.ALL -> Icons.Rounded.Repeat to MaterialTheme.colorScheme.primary
-                        RepeatModeUi.ONE -> Icons.Rounded.RepeatOne to MaterialTheme.colorScheme.primary
-                    }
-                    Icon(icon, contentDescription = state.repeatMode.labelAr, tint = tint)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Quick Utility Pills (Speed, Equalizer, Sleep Timer, Lyrics)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                UtilityPill(
-                    icon = Icons.Rounded.Speed,
-                    label = String.format(Locale.US, "%.2gx", state.playbackSpeed),
-                    active = state.playbackSpeed != 1.0f,
-                    onClick = { showSpeedDialog = true },
-                )
-                UtilityPill(
-                    icon = Icons.Rounded.Equalizer,
-                    label = "المعادل",
-                    active = state.equalizer.enabled,
-                    onClick = onOpenEqualizer,
-                )
-                UtilityPill(
-                    icon = Icons.Rounded.Bedtime,
-                    label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "المؤقت",
-                    active = state.sleepTimerRemainingMs != null,
-                    onClick = { showSleepDialog = true },
-                )
-                UtilityPill(
-                    icon = Icons.Rounded.Lyrics,
-                    label = "الكلمات",
-                    active = activePanel == NowPlayingPanel.LYRICS,
-                    onClick = {
-                        activePanel = if (activePanel == NowPlayingPanel.LYRICS) {
-                            NowPlayingPanel.ARTWORK
-                        } else {
-                            NowPlayingPanel.LYRICS
-                        }
-                    },
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun SpaciousActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else Color.Transparent,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -546,6 +719,7 @@ private fun LyricsPanel(
     onEditLyrics: () -> Unit,
     onImportLyricsFile: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     val lyrics = state.lyrics
     val listState = rememberLazyListState()
     val activeIndex = remember(lyrics, state.positionMs) {
@@ -564,7 +738,8 @@ private fun LyricsPanel(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -576,16 +751,16 @@ private fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = lyrics?.sourceLabel?.ifEmpty { "النص / الكلمات" } ?: "لا توجد كلمات بعد",
+                    text = lyrics?.sourceLabel?.ifEmpty { strings.panelLyrics } ?: strings.noLyricsYet,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Row {
                     IconButton(onClick = onImportLyricsFile) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = "استيراد ملف .lrc")
+                        Icon(Icons.Rounded.UploadFile, contentDescription = strings.importLrc)
                     }
                     IconButton(onClick = onEditLyrics) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "كتابة أو تعديل الكلمات")
+                        Icon(Icons.Rounded.Edit, contentDescription = strings.editLyricsTitle)
                     }
                 }
             }
@@ -602,23 +777,19 @@ private fun LyricsPanel(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "لا توجد كلمات مدمجة لهذا المقطع",
+                            text = strings.noEmbeddedLyrics,
                             style = MaterialTheme.typography.titleMedium,
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = "يمكنك استيراد ملف كلمات متزامن (.lrc أو .txt) أو كتابة النص يدوياً وسيتم حفظه تلقائياً.",
+                            text = strings.noEmbeddedLyricsSub,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilledTonalButton(onClick = onImportLyricsFile) {
-                                Text("استيراد LRC")
-                            }
-                            OutlinedButton(onClick = onEditLyrics) {
-                                Text("إضافة نص")
-                            }
+                            FilledTonalButton(onClick = onImportLyricsFile) { Text(strings.importLrc) }
+                            OutlinedButton(onClick = onEditLyrics) { Text(strings.addText) }
                         }
                     }
                 }
@@ -665,14 +836,16 @@ private fun QueuePanel(
     onJumpToIndex: (Int) -> Unit,
     onRemoveAt: (Int) -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         if (state.queue.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("قائمة الانتظار فارغة", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(strings.queueEmpty, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(
@@ -731,11 +904,7 @@ private fun QueuePanel(
                             }
                             if (!isCurrent) {
                                 IconButton(onClick = { onRemoveAt(idx) }) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = "إزالة",
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -752,14 +921,15 @@ private fun SpeedPickerDialog(
     onSelect: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("سرعة التشغيل", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.playbackSpeedTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "مفيدة جداً للاستماع للدروس والخطب والمراجعة.",
+                    text = strings.playbackSpeedHint,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -781,7 +951,7 @@ private fun SpeedPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("إغلاق") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         },
     )
 }
@@ -792,15 +962,16 @@ private fun SleepTimerDialog(
     onSelectMinutes: (Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     val options = listOf(5, 10, 15, 30, 45, 60)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("مؤقت النوم", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.sleepTimerTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (activeRemainingMs != null) {
                     Text(
-                        text = "الوقت المتبقي: ${formatDuration(activeRemainingMs)}",
+                        text = strings.remainingTime(formatDuration(activeRemainingMs)),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                     )
@@ -816,7 +987,7 @@ private fun SleepTimerDialog(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                             ) {
-                                Text("$mins د")
+                                Text(strings.minutesShort(mins))
                             }
                         }
                     }
@@ -826,10 +997,10 @@ private fun SleepTimerDialog(
         confirmButton = {
             if (activeRemainingMs != null) {
                 TextButton(onClick = { onSelectMinutes(null) }) {
-                    Text("إلغاء المؤقت", color = MaterialTheme.colorScheme.error)
+                    Text(strings.cancelTimer, color = MaterialTheme.colorScheme.error)
                 }
             }
-            TextButton(onClick = onDismiss) { Text("إغلاق") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         },
     )
 }
@@ -840,25 +1011,26 @@ private fun LyricsEditorDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     var text by remember { mutableStateOf(initialText) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تعديل النص / الكلمات", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.editLyricsTitle, fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text("اكتب أو الصق النص هنا (يدعم صيغة [00:12.00] المتزامنة)...") },
+                placeholder = { Text(strings.editLyricsHint) },
                 minLines = 6,
                 maxLines = 10,
                 shape = RoundedCornerShape(14.dp),
             )
         },
         confirmButton = {
-            Button(onClick = { onSave(text) }) { Text("حفظ") }
+            Button(onClick = { onSave(text) }) { Text(strings.save) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
 }

@@ -1,11 +1,13 @@
 package com.ons.audioplayer.viewmodel
 
 import com.ons.audioplayer.audio.AudioEffectsManager
+import com.ons.audioplayer.data.MediaScanner
 import com.ons.audioplayer.model.SortOption
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.formatDuration
 import com.ons.audioplayer.model.formatFileSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +89,37 @@ class PlayerLogicTest {
         val bars = AudioEffectsManager.computeFftBars(fakeFft, 16)
         assertEquals(16, bars.size)
         assertTrue(bars.all { it in 0.08f..1.0f })
+    }
+
+    @Test
+    fun mediaScannerFilter_excludesWhatsAppAndSystemFoldersOnly() {
+        assertTrue(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio/AUD-2026.mp3",
+                "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio",
+                "WhatsApp Audio",
+            ),
+        )
+        assertTrue(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/WhatsApp/Media/WhatsApp Voice Notes/202601/PTT-001.opus",
+                "/storage/emulated/0/WhatsApp/Media/WhatsApp Voice Notes/202601",
+                "202601",
+            ),
+        )
+        assertTrue(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/Notifications/ping.mp3",
+                "/storage/emulated/0/Notifications",
+                "Notifications",
+            ),
+        )
+        assertFalse(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/Music/Quran/018_AlKahf.mp3",
+                "/storage/emulated/0/Music/Quran",
+                "Quran",
+            ),
+        )
     }
 }

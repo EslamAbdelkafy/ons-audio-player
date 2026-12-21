@@ -1,5 +1,6 @@
 package com.ons.audioplayer.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
@@ -63,7 +65,9 @@ import com.ons.audioplayer.model.LibraryTab
 import com.ons.audioplayer.model.SortOption
 import com.ons.audioplayer.model.ThemeMode
 import com.ons.audioplayer.model.Track
+import com.ons.audioplayer.ui.components.MultiSelectActionBar
 import com.ons.audioplayer.ui.components.TrackRow
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 
 @Composable
 fun LibraryScreen(
@@ -86,67 +90,152 @@ fun LibraryScreen(
     onPlayShuffled: (List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit,
+    onAddTracksToQueue: (List<Track>) -> Unit,
+    onAddTracksToPlaylist: (List<Track>) -> Unit,
     onShowTrackInfo: (Track) -> Unit,
+    onEditTrack: (Track) -> Unit,
+    onDeleteTracks: (List<Track>) -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     var selectedTab by remember { mutableStateOf(LibraryTab.TRACKS) }
-    var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
-    var selectedGroupTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var selectedGroupKey by remember { mutableStateOf<Pair<LibraryTab, String>?>(null) }
     var sortMenuOpen by remember { mutableStateOf(false) }
 
+    // Multi-select state
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val activeGroupTracks = remember(tracks, selectedGroupKey) {
+        val (tab, key) = selectedGroupKey ?: return@remember emptyList()
+        when (tab) {
+            LibraryTab.FOLDERS -> tracks.filter { it.folderName == key }
+            LibraryTab.ARTISTS -> tracks.filter { it.artist == key }
+            LibraryTab.ALBUMS -> tracks.filter { it.album == key }
+            LibraryTab.TRACKS -> tracks
+        }
+    }
+
+    val visibleTracksForSelection = if (selectedGroupKey != null) activeGroupTracks else tracks
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    fun toggleTrackSelected(trackId: String) {
+        val next = if (trackId in selectedIds) selectedIds - trackId else selectedIds + trackId
+        selectedIds = next
+        if (next.isEmpty()) selectionMode = false
+    }
+
+    // Proper hierarchical back handling inside Library
+    BackHandler(enabled = selectionMode || selectedGroupKey != null || searchQuery.isNotEmpty() || selectedTab != LibraryTab.TRACKS) {
+        when {
+            selectionMode -> exitSelection()
+            selectedGroupKey != null -> selectedGroupKey = null
+            searchQuery.isNotEmpty() -> onSearchChange("")
+            selectedTab != LibraryTab.TRACKS -> selectedTab = LibraryTab.TRACKS
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text(
-                    text = "أُنس",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = "${tracks.size} مقطع صوتي",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (selectionMode) {
+            val selectedTracks = remember(visibleTracksForSelection, selectedIds) {
+                visibleTracksForSelection.filter { it.id in selectedIds }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onImportFolder) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "استيراد مجلد")
-                }
-                IconButton(onClick = onImportFiles) {
-                    Icon(Icons.Rounded.AudioFile, contentDescription = "استيراد ملفات MP3")
-                }
-                IconButton(onClick = onToggleQuickTheme) {
-                    Icon(
-                        imageVector = if (themeMode == ThemeMode.LIGHT) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                        contentDescription = "تبديل المظهر",
+            MultiSelectActionBar(
+                selectedCount = selectedTracks.size,
+                onSelectAll = { selectedIds = visibleTracksForSelection.map { it.id }.toSet() },
+                onClearSelection = { exitSelection() },
+                onAddSelectedToPlaylist = {
+                    if (selectedTracks.isNotEmpty()) {
+                        onAddTracksToPlaylist(selectedTracks)
+                        exitSelection()
+                    }
+                },
+                onAddSelectedToQueue = {
+                    if (selectedTracks.isNotEmpty()) {
+                        onAddTracksToQueue(selectedTracks)
+                        exitSelection()
+                    }
+                },
+                onPlaySelected = {
+                    if (selectedTracks.isNotEmpty()) {
+                        onPlayQueue(selectedTracks, 0)
+                        exitSelection()
+                    }
+                },
+                onDeleteSelected = {
+                    if (selectedTracks.isNotEmpty()) {
+                        onDeleteTracks(selectedTracks)
+                        exitSelection()
+                    }
+                },
+            )
+        } else {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = strings.appName,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = strings.audioFilesCount(tracks.size),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Box {
-                    IconButton(onClick = { sortMenuOpen = true }) {
-                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "فرز")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (tracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                selectionMode = true
+                                selectedIds = emptySet()
+                            },
+                        ) {
+                            Icon(Icons.Rounded.CheckBox, contentDescription = strings.selectMode)
+                        }
                     }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        SortOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = option.labelAr,
-                                        fontWeight = if (option == sortOption) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (option == sortOption) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                },
-                                onClick = {
-                                    sortMenuOpen = false
-                                    onSortChange(option)
-                                },
-                            )
+                    IconButton(onClick = onImportFolder) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = strings.importFolder)
+                    }
+                    IconButton(onClick = onImportFiles) {
+                        Icon(Icons.Rounded.AudioFile, contentDescription = strings.importFiles)
+                    }
+                    IconButton(onClick = onToggleQuickTheme) {
+                        Icon(
+                            imageVector = if (themeMode == ThemeMode.LIGHT) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                            contentDescription = strings.themeSection,
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { sortMenuOpen = true }) {
+                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortTitle)
+                        }
+                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                            SortOption.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.label(option),
+                                            fontWeight = if (option == sortOption) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (option == sortOption) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        onSortChange(option)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -154,33 +243,38 @@ fun LibraryScreen(
         }
 
         // Drill-down group view (Folder / Artist / Album)
-        if (selectedGroupTitle != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { selectedGroupTitle = null }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = selectedGroupTitle.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${selectedGroupTracks.size} مقطع",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                FilledTonalButton(onClick = { onPlayShuffled(selectedGroupTracks) }) {
-                    Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("عشوائي")
+        selectedGroupKey?.let { (_, groupTitle) ->
+            if (!selectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { selectedGroupKey = null }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = groupTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = strings.tracksCount(activeGroupTracks.size),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { selectionMode = true }) {
+                        Icon(Icons.Rounded.CheckBox, contentDescription = strings.selectMode)
+                    }
+                    FilledTonalButton(onClick = { onPlayShuffled(activeGroupTracks) }) {
+                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.shufflePlay)
+                    }
                 }
             }
 
@@ -188,16 +282,30 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 140.dp, top = 4.dp),
             ) {
-                itemsIndexed(selectedGroupTracks, key = { _, t -> t.id }) { idx, track ->
+                itemsIndexed(activeGroupTracks, key = { _, t -> t.id }) { idx, track ->
                     TrackRow(
                         track = track,
                         isCurrent = track.id == currentTrackId,
                         isPlaying = isPlaying,
-                        onClick = { onPlayQueue(selectedGroupTracks, idx) },
+                        selectionMode = selectionMode,
+                        isSelected = track.id in selectedIds,
+                        onClick = {
+                            if (selectionMode) {
+                                toggleTrackSelected(track.id)
+                            } else {
+                                onPlayQueue(activeGroupTracks, idx)
+                            }
+                        },
+                        onLongClick = {
+                            selectionMode = true
+                            selectedIds = selectedIds + track.id
+                        },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onAddToQueue = { onAddToQueue(track) },
-                        onAddToPlaylist = { onAddToPlaylist(track) },
+                        onAddToPlaylist = { onAddTracksToPlaylist(listOf(track)) },
                         onShowDetails = { onShowTrackInfo(track) },
+                        onEditTrack = { onEditTrack(track) },
+                        onDeleteTrack = { onDeleteTracks(listOf(track)) },
                     )
                 }
             }
@@ -208,12 +316,12 @@ fun LibraryScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("ابحث باسم المقطع أو القارئ أو المجلد...") },
+            placeholder = { Text(strings.searchPlaceholder) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
+                        Icon(Icons.Rounded.Close, contentDescription = null)
                     }
                 }
             },
@@ -226,7 +334,7 @@ fun LibraryScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Category tabs + Quick shuffle
+        // Category tabs
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -235,8 +343,11 @@ fun LibraryScreen(
             items(LibraryTab.entries) { tab ->
                 FilterChip(
                     selected = selectedTab == tab,
-                    onClick = { selectedTab = tab },
-                    label = { Text(tab.labelAr) },
+                    onClick = {
+                        exitSelection()
+                        selectedTab = tab
+                    },
+                    label = { Text(strings.label(tab)) },
                 )
             }
         }
@@ -245,32 +356,24 @@ fun LibraryScreen(
 
         if (isScanning && tracks.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(12.dp))
-                    Text("جاري البحث عن الملفات الصوتية...")
-                }
+                CircularProgressIndicator()
             }
         } else if (!hasAudioPermission && tracks.isEmpty()) {
             EmptyLibraryState(
-                title = "السماح بقراءة الملفات الصوتية",
-                subtitle = "امنح «أُنس» صلاحية الوصول للصوتيات على جهازك ليقوم بعرض جميع ملفات MP3 تلقائياً، أو استورد مجلداً يدوياً.",
-                primaryLabel = "منح الصلاحية",
+                title = strings.permissionTitle,
+                subtitle = strings.permissionSubtitle,
+                primaryLabel = strings.grantPermission,
                 onPrimaryClick = onRequestPermission,
-                secondaryLabel = "استيراد مجلد يدوياً",
+                secondaryLabel = strings.importFolderManual,
                 onSecondaryClick = onImportFolder,
             )
         } else if (tracks.isEmpty()) {
             EmptyLibraryState(
-                title = if (searchQuery.isNotBlank()) "لا توجد نتائج للبحث" else "لا توجد ملفات صوتية بعد",
-                subtitle = if (searchQuery.isNotBlank()) {
-                    "جرّب كلمات بحث أخرى أو امسح مربع البحث."
-                } else {
-                    "أضف ملفات MP3 على جهازك أو استورد مجلداً كاملاً للبدء بالاستماع."
-                },
-                primaryLabel = "استيراد مجلد",
+                title = if (searchQuery.isNotBlank()) strings.noSearchResults else strings.noAudioYet,
+                subtitle = if (searchQuery.isNotBlank()) strings.noSearchResultsSub else strings.noAudioYetSub,
+                primaryLabel = strings.importFolder,
                 onPrimaryClick = onImportFolder,
-                secondaryLabel = "إعادة الفحص",
+                secondaryLabel = strings.rescan,
                 onSecondaryClick = onRescan,
             )
         } else {
@@ -280,27 +383,27 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 140.dp),
                     ) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { onPlayShuffled(tracks) },
-                                    modifier = Modifier.weight(1f),
+                        if (!selectionMode) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("تشغيل عشوائي")
-                                }
-                                OutlinedButton(
-                                    onClick = onRescan,
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("تحديث")
+                                    FilledTonalButton(
+                                        onClick = { onPlayShuffled(tracks) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(strings.shufflePlay)
+                                    }
+                                    OutlinedButton(onClick = onRescan) {
+                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.refresh)
+                                    }
                                 }
                             }
                         }
@@ -309,11 +412,25 @@ fun LibraryScreen(
                                 track = track,
                                 isCurrent = track.id == currentTrackId,
                                 isPlaying = isPlaying,
-                                onClick = { onPlayQueue(tracks, idx) },
+                                selectionMode = selectionMode,
+                                isSelected = track.id in selectedIds,
+                                onClick = {
+                                    if (selectionMode) {
+                                        toggleTrackSelected(track.id)
+                                    } else {
+                                        onPlayQueue(tracks, idx)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectionMode = true
+                                    selectedIds = selectedIds + track.id
+                                },
                                 onToggleFavorite = { onToggleFavorite(track) },
                                 onAddToQueue = { onAddToQueue(track) },
-                                onAddToPlaylist = { onAddToPlaylist(track) },
+                                onAddToPlaylist = { onAddTracksToPlaylist(listOf(track)) },
                                 onShowDetails = { onShowTrackInfo(track) },
+                                onEditTrack = { onEditTrack(track) },
+                                onDeleteTrack = { onDeleteTracks(listOf(track)) },
                             )
                         }
                     }
@@ -326,10 +443,7 @@ fun LibraryScreen(
                     GroupedCollectionList(
                         groups = folders.map { it.key to it.value },
                         icon = Icons.Rounded.Folder,
-                        onOpenGroup = { name, list ->
-                            selectedGroupTitle = name
-                            selectedGroupTracks = list
-                        },
+                        onOpenGroup = { name -> selectedGroupKey = LibraryTab.FOLDERS to name },
                     )
                 }
 
@@ -340,10 +454,7 @@ fun LibraryScreen(
                     GroupedCollectionList(
                         groups = artists.map { it.key to it.value },
                         icon = Icons.Rounded.Person,
-                        onOpenGroup = { name, list ->
-                            selectedGroupTitle = name
-                            selectedGroupTracks = list
-                        },
+                        onOpenGroup = { name -> selectedGroupKey = LibraryTab.ARTISTS to name },
                     )
                 }
 
@@ -354,10 +465,7 @@ fun LibraryScreen(
                     GroupedCollectionList(
                         groups = albums.map { it.key to it.value },
                         icon = Icons.Rounded.Album,
-                        onOpenGroup = { name, list ->
-                            selectedGroupTitle = name
-                            selectedGroupTracks = list
-                        },
+                        onOpenGroup = { name -> selectedGroupKey = LibraryTab.ALBUMS to name },
                     )
                 }
             }
@@ -369,13 +477,12 @@ fun LibraryScreen(
 private fun GroupedCollectionList(
     groups: List<Pair<String, List<Track>>>,
     icon: ImageVector,
-    onOpenGroup: (String, List<Track>) -> Unit,
+    onOpenGroup: (String) -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp).let {
-            PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 140.dp)
-        },
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(groups, key = { it.first }) { (title, list) ->
@@ -383,7 +490,7 @@ private fun GroupedCollectionList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onOpenGroup(title, list) },
+                    .clickable { onOpenGroup(title) },
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 1.dp,
             ) {
@@ -414,7 +521,7 @@ private fun GroupedCollectionList(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${list.size} مقطع صوتي",
+                            text = strings.audioFilesCount(list.size),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -466,12 +573,8 @@ private fun EmptyLibraryState(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
-            Button(onClick = onPrimaryClick) {
-                Text(primaryLabel)
-            }
-            OutlinedButton(onClick = onSecondaryClick) {
-                Text(secondaryLabel)
-            }
+            Button(onClick = onPrimaryClick) { Text(primaryLabel) }
+            OutlinedButton(onClick = onSecondaryClick) { Text(secondaryLabel) }
         }
     }
 }

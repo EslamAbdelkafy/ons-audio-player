@@ -1,5 +1,6 @@
 package com.ons.audioplayer.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -51,11 +53,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ons.audioplayer.model.Playlist
 import com.ons.audioplayer.model.Track
+import com.ons.audioplayer.ui.components.MultiSelectActionBar
 import com.ons.audioplayer.ui.components.TrackRow
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 import com.ons.audioplayer.ui.theme.RoseFavorite
 
 private sealed interface OpenedPlaylist {
-    data class Smart(val title: String, val key: String) : OpenedPlaylist
+    data class Smart(val key: String) : OpenedPlaylist
     data class Custom(val playlistId: Long) : OpenedPlaylist
 }
 
@@ -72,9 +76,13 @@ fun PlaylistsScreen(
     onPlayQueue: (List<Track>, Int) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit,
+    onAddTracksToQueue: (List<Track>) -> Unit,
+    onAddTracksToPlaylist: (List<Track>) -> Unit,
     onShowTrackInfo: (Track) -> Unit,
+    onEditTrack: (Track) -> Unit,
+    onDeleteTracks: (List<Track>) -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
     val favoriteTracks = remember(allTracks) { allTracks.filter { it.isFavorite } }
     val mostPlayedTracks = remember(allTracks) {
@@ -87,12 +95,26 @@ fun PlaylistsScreen(
     var opened by remember { mutableStateOf<OpenedPlaylist?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var renamingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    BackHandler(enabled = selectionMode || opened != null) {
+        when {
+            selectionMode -> exitSelection()
+            opened != null -> opened = null
+        }
+    }
 
     if (showCreateDialog) {
         PlaylistNameDialog(
-            title = "إنشاء قائمة استماع جديدة",
+            title = strings.createPlaylistTitle,
             initialName = "",
-            confirmLabel = "إنشاء",
+            confirmLabel = strings.create,
             onConfirm = {
                 onCreatePlaylist(it)
                 showCreateDialog = false
@@ -103,9 +125,9 @@ fun PlaylistsScreen(
 
     renamingPlaylist?.let { pl ->
         PlaylistNameDialog(
-            title = "إعادة تسمية القائمة",
+            title = strings.renamePlaylistTitle,
             initialName = pl.name,
-            confirmLabel = "حفظ",
+            confirmLabel = strings.save,
             onConfirm = {
                 onRenamePlaylist(pl.id, it)
                 renamingPlaylist = null
@@ -117,40 +139,76 @@ fun PlaylistsScreen(
     opened?.let { target ->
         val (title, list, customId) = when (target) {
             is OpenedPlaylist.Smart -> when (target.key) {
-                "favorites" -> Triple(target.title, favoriteTracks, null)
-                "most_played" -> Triple(target.title, mostPlayedTracks, null)
-                else -> Triple(target.title, recentlyPlayedTracks, null)
+                "favorites" -> Triple(strings.favorites, favoriteTracks, null)
+                "most_played" -> Triple(strings.mostPlayed, mostPlayedTracks, null)
+                else -> Triple(strings.recentlyPlayed, recentlyPlayedTracks, null)
             }
             is OpenedPlaylist.Custom -> {
                 val pl = playlists.firstOrNull { it.id == target.playlistId }
                 val resolved = pl?.trackIds?.mapNotNull { tracksById[it] }.orEmpty()
-                Triple(pl?.name ?: "قائمة", resolved, pl?.id)
+                Triple(pl?.name ?: strings.playlistsTitle, resolved, pl?.id)
             }
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { opened = null }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "${list.size} مقطع صوتي",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (list.isNotEmpty()) {
-                    FilledTonalButton(onClick = { onPlayQueue(list, 0) }) {
-                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("تشغيل الكل")
+            if (selectionMode) {
+                val selectedTracks = remember(list, selectedIds) { list.filter { it.id in selectedIds } }
+                MultiSelectActionBar(
+                    selectedCount = selectedTracks.size,
+                    onSelectAll = { selectedIds = list.map { it.id }.toSet() },
+                    onClearSelection = { exitSelection() },
+                    onAddSelectedToPlaylist = {
+                        if (selectedTracks.isNotEmpty()) {
+                            onAddTracksToPlaylist(selectedTracks)
+                            exitSelection()
+                        }
+                    },
+                    onAddSelectedToQueue = {
+                        if (selectedTracks.isNotEmpty()) {
+                            onAddTracksToQueue(selectedTracks)
+                            exitSelection()
+                        }
+                    },
+                    onPlaySelected = {
+                        if (selectedTracks.isNotEmpty()) {
+                            onPlayQueue(selectedTracks, 0)
+                            exitSelection()
+                        }
+                    },
+                    onDeleteSelected = {
+                        if (selectedTracks.isNotEmpty()) {
+                            onDeleteTracks(selectedTracks)
+                            exitSelection()
+                        }
+                    },
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { opened = null }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = strings.audioFilesCount(list.size),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (list.isNotEmpty()) {
+                        IconButton(onClick = { selectionMode = true }) {
+                            Icon(Icons.Rounded.CheckBox, contentDescription = strings.selectMode)
+                        }
+                        FilledTonalButton(onClick = { onPlayQueue(list, 0) }) {
+                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.playAll)
+                        }
                     }
                 }
             }
@@ -158,7 +216,7 @@ fun PlaylistsScreen(
             if (list.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "هذه القائمة فارغة حالياً",
+                        text = strings.playlistEmpty,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -173,11 +231,27 @@ fun PlaylistsScreen(
                             track = track,
                             isCurrent = track.id == currentTrackId,
                             isPlaying = isPlaying,
-                            onClick = { onPlayQueue(list, idx) },
+                            selectionMode = selectionMode,
+                            isSelected = track.id in selectedIds,
+                            onClick = {
+                                if (selectionMode) {
+                                    val next = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
+                                    selectedIds = next
+                                    if (next.isEmpty()) selectionMode = false
+                                } else {
+                                    onPlayQueue(list, idx)
+                                }
+                            },
+                            onLongClick = {
+                                selectionMode = true
+                                selectedIds = selectedIds + track.id
+                            },
                             onToggleFavorite = { onToggleFavorite(track) },
                             onAddToQueue = { onAddToQueue(track) },
-                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onAddToPlaylist = { onAddTracksToPlaylist(listOf(track)) },
                             onShowDetails = { onShowTrackInfo(track) },
+                            onEditTrack = { onEditTrack(track) },
+                            onDeleteTrack = { onDeleteTracks(listOf(track)) },
                             extraRemoveAction = customId?.let { pid ->
                                 { onRemoveTrackFromPlaylist(pid, track.id) }
                             },
@@ -200,18 +274,18 @@ fun PlaylistsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("قوائم الاستماع", style = MaterialTheme.typography.headlineMedium)
+                Text(strings.playlistsTitle, style = MaterialTheme.typography.headlineMedium)
                 FilledTonalButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("قائمة جديدة")
+                    Text(strings.newPlaylist)
                 }
             }
         }
 
         item {
             Text(
-                text = "قوائم ذكية",
+                text = strings.smartPlaylists,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -221,27 +295,27 @@ fun PlaylistsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SmartPlaylistCard(
-                    title = "المفضلة",
+                    title = strings.favorites,
                     count = favoriteTracks.size,
                     icon = Icons.Rounded.Favorite,
                     accent = RoseFavorite,
-                    onClick = { opened = OpenedPlaylist.Smart("المفضلة", "favorites") },
+                    onClick = { opened = OpenedPlaylist.Smart("favorites") },
                     modifier = Modifier.weight(1f),
                 )
                 SmartPlaylistCard(
-                    title = "الأكثر استماعاً",
+                    title = strings.mostPlayed,
                     count = mostPlayedTracks.size,
                     icon = Icons.AutoMirrored.Rounded.TrendingUp,
                     accent = MaterialTheme.colorScheme.primary,
-                    onClick = { opened = OpenedPlaylist.Smart("الأكثر استماعاً", "most_played") },
+                    onClick = { opened = OpenedPlaylist.Smart("most_played") },
                     modifier = Modifier.weight(1f),
                 )
                 SmartPlaylistCard(
-                    title = "استمعت مؤخراً",
+                    title = strings.recentlyPlayed,
                     count = recentlyPlayedTracks.size,
                     icon = Icons.Rounded.History,
                     accent = MaterialTheme.colorScheme.secondary,
-                    onClick = { opened = OpenedPlaylist.Smart("استمعت مؤخراً", "recent") },
+                    onClick = { opened = OpenedPlaylist.Smart("recent") },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -250,7 +324,7 @@ fun PlaylistsScreen(
         item {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "قوائمك المخصصة (${playlists.size})",
+                text = strings.customPlaylists(playlists.size),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -274,9 +348,9 @@ fun PlaylistsScreen(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(36.dp),
                         )
-                        Text("لا توجد قوائم مخصصة بعد", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.noCustomPlaylists, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "أنشئ قوائم مخصصة لتلاوات الفجر، الدروس العلمية، أو الأناشيد.",
+                            text = strings.noCustomPlaylistsSub,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -314,18 +388,18 @@ fun PlaylistsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(playlist.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "${playlist.trackIds.size} مقطع",
+                                text = strings.tracksCount(playlist.trackIds.size),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(onClick = { renamingPlaylist = playlist }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "تعديل الاسم")
+                            Icon(Icons.Rounded.Edit, contentDescription = strings.renamePlaylistTitle)
                         }
                         IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
                             Icon(
                                 Icons.Rounded.Delete,
-                                contentDescription = "حذف القائمة",
+                                contentDescription = strings.delete,
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -345,6 +419,7 @@ private fun SmartPlaylistCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalOnsStrings.current
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -367,7 +442,7 @@ private fun SmartPlaylistCard(
             }
             Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1)
             Text(
-                text = "$count مقطع",
+                text = strings.tracksCount(count),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -383,6 +458,7 @@ private fun PlaylistNameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     var text by remember { mutableStateOf(initialName) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -391,7 +467,7 @@ private fun PlaylistNameDialog(
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text("اسم القائمة (مثلاً: تلاوات هادئة)") },
+                placeholder = { Text(strings.playlistNameHint) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
             )
@@ -405,7 +481,7 @@ private fun PlaylistNameDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
 }

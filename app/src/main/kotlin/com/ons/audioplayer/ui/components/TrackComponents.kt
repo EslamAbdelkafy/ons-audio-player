@@ -4,9 +4,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -29,8 +35,13 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,12 +67,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ons.audioplayer.data.AudioFileEditor
 import com.ons.audioplayer.model.Playlist
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.formatDuration
 import com.ons.audioplayer.model.formatFileSize
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 import com.ons.audioplayer.ui.theme.RoseFavorite
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     track: Track,
@@ -72,23 +86,34 @@ fun TrackRow(
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShowDetails: () -> Unit,
+    onEditTrack: () -> Unit,
+    onDeleteTrack: () -> Unit,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     extraRemoveAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalOnsStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val rowColor = when {
+        selectionMode && isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surface
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        color = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        tonalElevation = if (isCurrent) 3.dp else 0.dp,
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        color = rowColor,
+        tonalElevation = if (isCurrent || isSelected) 3.dp else 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -96,18 +121,26 @@ fun TrackRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
             Box(contentAlignment = Alignment.Center) {
                 AlbumArtBox(
                     artUri = track.albumArtUri,
                     contentDescription = track.title,
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.size(50.dp),
                     cornerRadius = 12.dp,
                     iconSize = 24.dp,
                 )
                 if (isCurrent) {
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black.copy(alpha = 0.42f)),
                         contentAlignment = Alignment.Center,
@@ -143,61 +176,172 @@ fun TrackRow(
                 )
             }
 
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "المفضلة",
-                    tint = if (track.isFavorite) RoseFavorite else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
+            if (!selectionMode) {
+                IconButton(onClick = onToggleFavorite) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "خيارات",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = strings.favorites,
+                        tint = if (track.isFavorite) RoseFavorite else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("إضافة لقائمة الانتظار") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToQueue()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("إضافة لقائمة استماع") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("معلومات الملف (ID3)") },
-                        leadingIcon = { Icon(Icons.Rounded.Info, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onShowDetails()
-                        },
-                    )
-                    if (extraRemoveAction != null) {
-                        HorizontalDivider()
+
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = strings.options,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
                         DropdownMenuItem(
-                            text = { Text("إزالة من القائمة", color = MaterialTheme.colorScheme.error) },
+                            text = { Text(strings.addToQueue) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                             onClick = {
                                 menuExpanded = false
-                                extraRemoveAction()
+                                onAddToQueue()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.addToPlaylist) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.editFile) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEditTrack()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.trackDetails) },
+                            leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onShowDetails()
+                            },
+                        )
+                        if (extraRemoveAction != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(strings.removeFromPlaylist) },
+                                onClick = {
+                                    menuExpanded = false
+                                    extraRemoveAction()
+                                },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(strings.deleteFile, color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteTrack()
                             },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MultiSelectActionBar(
+    selectedCount: Int,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onAddSelectedToPlaylist: () -> Unit,
+    onAddSelectedToQueue: () -> Unit,
+    onPlaySelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    val strings = LocalOnsStrings.current
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        tonalElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClearSelection) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSelection)
+                    }
+                    Text(
+                        text = strings.selectedCount(selectedCount),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                TextButton(onClick = onSelectAll) {
+                    Icon(Icons.Rounded.SelectAll, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.selectAll)
+                }
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                item {
+                    AssistChip(
+                        onClick = onAddSelectedToPlaylist,
+                        enabled = selectedCount > 0,
+                        label = { Text(strings.addSelectedToPlaylist) },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, modifier = Modifier.size(18.dp))
+                        },
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onPlaySelected,
+                        enabled = selectedCount > 0,
+                        label = { Text(strings.playSelected) },
+                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp)) },
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onAddSelectedToQueue,
+                        enabled = selectedCount > 0,
+                        label = { Text(strings.addSelectedToQueue) },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, modifier = Modifier.size(18.dp))
+                        },
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onDeleteSelected,
+                        enabled = selectedCount > 0,
+                        label = { Text(strings.deleteSelected, color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -268,7 +412,7 @@ fun MiniPlayerBar(
                     IconButton(onClick = onTogglePlayPause) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
@@ -276,7 +420,7 @@ fun MiniPlayerBar(
                 IconButton(onClick = onSkipNext) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "التالي",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -298,25 +442,24 @@ fun TrackInfoDialog(
     track: Track,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تفاصيل الملف (ID3)", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.trackDetails, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoRow("العنوان", track.title)
-                InfoRow("القارئ / المؤدي", track.artist)
-                InfoRow("الألبوم / السلسلة", track.album)
-                InfoRow("المدة", formatDuration(track.durationMs))
-                InfoRow("المجلد", track.folderName)
-                InfoRow("النوع", track.mimeType ?: "audio/mpeg")
-                InfoRow("الحجم", formatFileSize(track.sizeBytes))
-                InfoRow("مرات الاستماع", track.playCount.toString())
+                InfoRow(strings.titleLabel, track.title)
+                InfoRow(strings.artistLabel, track.artist)
+                InfoRow(strings.albumLabel, track.album)
+                InfoRow(strings.durationLabel, formatDuration(track.durationMs))
+                InfoRow(strings.folderLabel, track.folderName)
+                InfoRow(strings.typeLabel, track.mimeType ?: "audio/mpeg")
+                InfoRow(strings.sizeLabel, formatFileSize(track.sizeBytes))
+                InfoRow(strings.playCountLabel, track.playCount.toString())
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إغلاق")
-            }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         },
     )
 }
@@ -337,16 +480,117 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
+@Composable
+fun EditTrackDialog(
+    track: Track,
+    onSave: (newFileName: String, newTitle: String, newArtist: String, newAlbum: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalOnsStrings.current
+    var fileName by remember(track.id) { mutableStateOf(AudioFileEditor.extractBaseFileName(track)) }
+    var title by remember(track.id) { mutableStateOf(track.title) }
+    var artist by remember(track.id) { mutableStateOf(track.artist) }
+    var album by remember(track.id) { mutableStateOf(track.album) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.renameAndEditTitle, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text(strings.fileNameLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(strings.titleLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text(strings.artistLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    label = { Text(strings.albumLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(fileName, title, artist, album) },
+                enabled = title.isNotBlank() || fileName.isNotBlank(),
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}
+
+@Composable
+fun DeleteConfirmDialog(
+    tracks: List<Track>,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalOnsStrings.current
+    val message = if (tracks.size == 1) {
+        strings.confirmDeleteSingle(tracks.first().title)
+    } else {
+        strings.confirmDeleteMultiple(tracks.size)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.confirmDeleteTitle, fontWeight = FontWeight.Bold) },
+        text = { Text(message) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(strings.delete, color = MaterialTheme.colorScheme.onError)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddToPlaylistSheet(
-    track: Track,
+    tracks: List<Track>,
     playlists: List<Playlist>,
     onSelectPlaylist: (Long) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalOnsStrings.current
     var newName by remember { mutableStateOf("") }
+    val heading = if (tracks.size == 1) {
+        strings.addTrackToPlaylistTitle(tracks.first().title)
+    } else {
+        strings.addTracksToPlaylistTitle(tracks.size)
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -356,7 +600,7 @@ fun AddToPlaylistSheet(
                 .padding(bottom = 28.dp),
         ) {
             Text(
-                text = "إضافة «${track.title}» لقائمة",
+                text = heading,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -370,7 +614,7 @@ fun AddToPlaylistSheet(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    placeholder = { Text("إنشاء قائمة جديدة...") },
+                    placeholder = { Text(strings.playlistNameHint) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
@@ -389,7 +633,7 @@ fun AddToPlaylistSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "إنشاء",
+                            contentDescription = strings.create,
                             tint = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
@@ -400,7 +644,7 @@ fun AddToPlaylistSheet(
 
             if (playlists.isEmpty()) {
                 Text(
-                    text = "لا توجد قوائم بعد — اكتب اسماً بالأعلى لإنشاء أول قائمة.",
+                    text = strings.noPlaylistsYetHint,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp),
@@ -425,7 +669,7 @@ fun AddToPlaylistSheet(
                             ) {
                                 Text(playlist.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "${playlist.trackIds.size} مقطع",
+                                    text = strings.tracksCount(playlist.trackIds.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

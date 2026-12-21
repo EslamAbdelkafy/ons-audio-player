@@ -15,16 +15,62 @@ class MediaScanner(private val context: Context) {
 
     private val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "amr")
 
+    /**
+     * Ultra-fast fingerprint query (~5ms) to detect whether MediaStore audio files or imported sources changed
+     * since the last scan, avoiding redundant full scans on every app launch.
+     */
+    fun computeLibraryFingerprint(
+        importedSources: List<OnsDatabase.ImportedSource>,
+        hideShortClips: Boolean,
+        hideWhatsAppAndSystem: Boolean,
+    ): String {
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+
+        var count = 0
+        var maxModified = 0L
+        var maxId = 0L
+        runCatching {
+            val projection = arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.DATE_MODIFIED,
+            )
+            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE 'audio/%'"
+            context.contentResolver.query(collection, projection, selection, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                val modCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+                count = cursor.count
+                while (cursor.moveToNext()) {
+                    if (idCol >= 0) {
+                        val id = cursor.getLong(idCol)
+                        if (id > maxId) maxId = id
+                    }
+                    if (modCol >= 0) {
+                        val mod = cursor.getLong(modCol)
+                        if (mod > maxModified) maxModified = mod
+                    }
+                }
+            }
+        }
+        val sourcesKey = importedSources.joinToString("|") { it.uri }
+        return "v3:$count:$maxId:$maxModified:$hideShortClips:$hideWhatsAppAndSystem:${sha1Short(sourcesKey)}"
+    }
+
     fun scanAllTracks(
         importedSources: List<OnsDatabase.ImportedSource>,
         stats: Map<String, TrackStat>,
+        overrides: Map<String, TrackMetadataOverride>,
         hideShortClips: Boolean,
+        hideWhatsAppAndSystem: Boolean,
     ): List<Track> {
         val tracksById = LinkedHashMap<String, Track>()
 
         // 1. Scan Android MediaStore
-        scanMediaStore(hideShortClips).forEach { track ->
-            tracksById[track.id] = attachStats(track, stats)
+        scanMediaStore(hideShortClips, hideWhatsAppAndSystem).forEach { track ->
+            tracksById[track.id] = attachStatsAndOverrides(track, stats, overrides)
         }
 
         // 2. Scan imported SAF folders and files
@@ -33,13 +79,13 @@ class MediaScanner(private val context: Context) {
             if (source.sourceType == "FOLDER") {
                 scanSafFolder(parsedUri, source.displayName, hideShortClips).forEach { track ->
                     if (!tracksById.containsKey(track.id)) {
-                        tracksById[track.id] = attachStats(track, stats)
+                        tracksById[track.id] = attachStatsAndOverrides(track, stats, overrides)
                     }
                 }
             } else {
                 extractSafSingleFile(parsedUri, source.displayName)?.let { track ->
                     if (!tracksById.containsKey(track.id)) {
-                        tracksById[track.id] = attachStats(track, stats)
+                        tracksById[track.id] = attachStatsAndOverrides(track, stats, overrides)
                     }
                 }
             }
@@ -48,16 +94,24 @@ class MediaScanner(private val context: Context) {
         return tracksById.values.toList()
     }
 
-    private fun attachStats(track: Track, stats: Map<String, TrackStat>): Track {
-        val st = stats[track.id] ?: return track
+    private fun attachStatsAndOverrides(
+        track: Track,
+        stats: Map<String, TrackStat>,
+        overrides: Map<String, TrackMetadataOverride>,
+    ): Track {
+        val st = stats[track.id]
+        val ov = overrides[track.id]
         return track.copy(
-            isFavorite = st.isFavorite,
-            playCount = st.playCount,
-            lastPlayedAt = st.lastPlayedAt,
+            title = ov?.title?.takeIf { it.isNotBlank() } ?: track.title,
+            artist = ov?.artist?.takeIf { it.isNotBlank() } ?: track.artist,
+            album = ov?.album?.takeIf { it.isNotBlank() } ?: track.album,
+            isFavorite = st?.isFavorite ?: track.isFavorite,
+            playCount = st?.playCount ?: track.playCount,
+            lastPlayedAt = st?.lastPlayedAt ?: track.lastPlayedAt,
         )
     }
 
-    private fun scanMediaStore(hideShortClips: Boolean): List<Track> {
+    private fun scanMediaStore(hideShortClips: Boolean, hideWhatsAppAndSystem: Boolean): List<Track> {
         val result = mutableListOf<Track>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -106,7 +160,16 @@ class MediaScanner(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
                     val durationMs = cursor.getLong(durationCol)
-                    if (hideShortClips && durationMs in 1..15_000L) continue
+                    if (hideShortClips && durationMs < SHORT_CLIP_THRESHOLD_MS) continue
+
+                    val filePath = cursor.getString(dataCol)
+                    val folderFile = filePath?.let { File(it).parentFile }
+                    val folderName = folderFile?.name ?: "الصوتيات"
+                    val folderPath = folderFile?.absolutePath ?: "/"
+
+                    if (hideWhatsAppAndSystem && shouldExcludeSystemOrWhatsApp(filePath, folderPath, folderName)) {
+                        continue
+                    }
 
                     val contentUri = ContentUris.withAppendedId(collection, mediaId)
                     val rawTitle = cursor.getString(titleCol)?.trim().orEmpty()
@@ -127,18 +190,15 @@ class MediaScanner(private val context: Context) {
                         rawAlbum
                     }
 
-                    val filePath = cursor.getString(dataCol)
-                    val folderFile = filePath?.let { File(it).parentFile }
-                    val folderName = folderFile?.name ?: "الصوتيات"
-                    val folderPath = folderFile?.absolutePath ?: "/"
-
                     val albumId = cursor.getLong(albumIdCol)
-                    val cachedArtUri = extractAndCacheEmbeddedArt(contentUri, "ms_$mediaId")
-                    val albumArtUri = cachedArtUri ?: if (albumId > 0L) {
-                        ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
-                            .toString()
-                    } else {
-                        null
+                    val cachedArtFile = File(File(context.cacheDir, "artwork"), "ms_$mediaId.jpg")
+                    val albumArtUri = when {
+                        cachedArtFile.exists() && cachedArtFile.length() > 0L -> Uri.fromFile(cachedArtFile).toString()
+                        albumId > 0L -> ContentUris.withAppendedId(
+                            Uri.parse("content://media/external/audio/albumart"),
+                            albumId,
+                        ).toString()
+                        else -> null
                     }
 
                     result.add(
@@ -177,7 +237,7 @@ class MediaScanner(private val context: Context) {
                 } else if (child.isFile && isAudioDocument(child)) {
                     extractSafTrack(child.uri, child.name, currentFolder, treeUri.toString(), child.length())
                         ?.let { track ->
-                            if (!hideShortClips || track.durationMs !in 1..15_000L) {
+                            if (!hideShortClips || track.durationMs >= SHORT_CLIP_THRESHOLD_MS) {
                                 result.add(track)
                             }
                         }
@@ -287,5 +347,56 @@ class MediaScanner(private val context: Context) {
     private fun sha1Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray())
         return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        const val SHORT_CLIP_THRESHOLD_MS = 30_000L
+
+        private val excludedPathFragments = listOf(
+            "/whatsapp",
+            "whatsapp audio",
+            "whatsapp voice notes",
+            "whatsapp business",
+            "com.whatsapp",
+            "/notifications",
+            "/ringtones",
+            "/alarms",
+            "/callrecordings",
+            "/call recordings",
+            "/call_rec",
+            "/android/data/",
+            "/miui/sound_recorder/call_rec",
+            "/telegram/telegram audio/sent",
+        )
+
+        private val excludedFolderNames = setOf(
+            "whatsapp audio",
+            "whatsapp voice notes",
+            "whatsapp business audio",
+            "whatsapp business voice notes",
+            "sent",
+            "private",
+            "notifications",
+            "ringtones",
+            "alarms",
+            "callrecordings",
+            "call recordings",
+            "call_rec",
+            "voice notes",
+        )
+
+        fun shouldExcludeSystemOrWhatsApp(
+            filePath: String?,
+            folderPath: String?,
+            folderName: String?,
+        ): Boolean {
+            val normalizedFolder = folderName?.trim()?.lowercase().orEmpty()
+            if (normalizedFolder in excludedFolderNames) return true
+
+            val combinedPath = "${filePath.orEmpty()}/${folderPath.orEmpty()}"
+                .replace('\\', '/')
+                .lowercase()
+            return excludedPathFragments.any { fragment -> combinedPath.contains(fragment) }
+        }
     }
 }

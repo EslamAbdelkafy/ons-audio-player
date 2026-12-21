@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">أُنس</string>
+    <string name="notification_channel_name">تشغيل الصوتيات — أُنس</string>
 </resources>

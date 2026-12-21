@@ -3,8 +3,10 @@ package com.ons.audioplayer.viewmodel
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentSender
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
@@ -19,12 +21,16 @@ import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
 import com.google.common.util.concurrent.ListenableFuture
 import com.ons.audioplayer.audio.AudioEffectsManager
+import com.ons.audioplayer.data.AudioFileEditor
+import com.ons.audioplayer.data.FileOperationResult
 import com.ons.audioplayer.data.LyricsParser
 import com.ons.audioplayer.data.MediaScanner
 import com.ons.audioplayer.data.OnsDatabase
 import com.ons.audioplayer.data.PreferencesManager
 import com.ons.audioplayer.data.UserPreferences
+import com.ons.audioplayer.model.AppLanguage
 import com.ons.audioplayer.model.LyricsContent
+import com.ons.audioplayer.model.PlayerLayoutStyle
 import com.ons.audioplayer.model.PlayerUiState
 import com.ons.audioplayer.model.Playlist
 import com.ons.audioplayer.model.RepeatModeUi
@@ -33,6 +39,7 @@ import com.ons.audioplayer.model.ThemeMode
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.VisualizerStyle
 import com.ons.audioplayer.service.AudioSessionHolder
+import com.ons.audioplayer.service.DynamicIslandOverlayService
 import com.ons.audioplayer.service.OnsPlaybackService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +55,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+sealed interface PendingFileAction {
+    data class Delete(val tracks: List<Track>, val intentSender: IntentSender) : PendingFileAction
+    data class Edit(
+        val track: Track,
+        val newBaseFileName: String,
+        val newTitle: String,
+        val newArtist: String,
+        val newAlbum: String,
+        val intentSender: IntentSender,
+    ) : PendingFileAction
+}
 
 class OnsViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -55,6 +75,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     private val database = OnsDatabase(appContext)
     private val preferencesManager = PreferencesManager(appContext)
     private val mediaScanner = MediaScanner(appContext)
+    private val audioFileEditor = AudioFileEditor(appContext)
     private val audioEffectsManager = AudioEffectsManager(appContext)
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -92,6 +113,9 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _pendingFileAction = MutableStateFlow<PendingFileAction?>(null)
+    val pendingFileAction: StateFlow<PendingFileAction?> = _pendingFileAction.asStateFlow()
+
     val filteredTracks: StateFlow<List<Track>> = combine(
         _allTracks,
         _searchQuery,
@@ -103,14 +127,50 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     init {
         connectToPlaybackService()
         observeAudioSessionAndEffects()
+        observeFloatingIslandPreference()
         startPositionAndVisualizerLoop()
         loadInitialData()
     }
 
+    private fun isArabic(): Boolean = preferences.value.language == AppLanguage.ARABIC
+
+    private fun localized(ar: String, en: String): String = if (isArabic()) ar else en
+
     private fun loadInitialData() {
         viewModelScope.launch {
             refreshPlaylistsAndSources()
-            scanLibrary()
+            // 1. Load cached library instantly from SQLite (~20ms) — zero startup wait!
+            val cached = withContext(Dispatchers.IO) {
+                val stats = database.getAllTrackStats()
+                val overrides = database.getAllMetadataOverrides()
+                database.getCachedTracks(stats, overrides)
+            }
+            if (cached.isNotEmpty()) {
+                _allTracks.value = cached
+                maybeRestoreLastTrack()
+            }
+
+            // 2. Ultra-fast fingerprint check (~5ms): only re-scan if device files actually changed or cache is empty
+            val prefs = preferencesManager.preferencesFlow.first()
+            val sources = _importedSources.value
+            val currentFp = withContext(Dispatchers.IO) {
+                mediaScanner.computeLibraryFingerprint(sources, prefs.hideShortClips, prefs.hideWhatsAppAudio)
+            }
+            if (cached.isEmpty() || currentFp != prefs.lastLibraryFingerprint) {
+                scanLibrary(showSpinner = cached.isEmpty())
+            }
+        }
+    }
+
+    private fun observeFloatingIslandPreference() {
+        viewModelScope.launch {
+            preferences.collect { prefs ->
+                if (prefs.floatingIslandEnabled && Settings.canDrawOverlays(appContext)) {
+                    DynamicIslandOverlayService.start(appContext)
+                } else {
+                    DynamicIslandOverlayService.stop(appContext)
+                }
+            }
         }
     }
 
@@ -191,7 +251,6 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     audioEffectsManager.tickFallbackVisualizer(isPlaying, pos)
 
-                    // Periodically persist playback position every ~3 seconds while playing
                     tickCount++
                     if (isPlaying && tickCount % 30 == 0) {
                         _playerState.value.currentTrack?.id?.let { id ->
@@ -265,17 +324,38 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun scanLibrary() {
+    fun scanLibrary(showSpinner: Boolean = true) {
         viewModelScope.launch {
-            _isScanning.value = true
+            if (showSpinner && _allTracks.value.isEmpty()) {
+                _isScanning.value = true
+            }
             val prefs = preferencesManager.preferencesFlow.first()
-            val tracks = withContext(Dispatchers.IO) {
+            val (tracks, fingerprint) = withContext(Dispatchers.IO) {
                 val sources = database.getImportedSources()
                 val stats = database.getAllTrackStats()
+                val overrides = database.getAllMetadataOverrides()
                 _importedSources.value = sources
-                mediaScanner.scanAllTracks(sources, stats, prefs.hideShortClips)
+                val scanned = mediaScanner.scanAllTracks(
+                    sources,
+                    stats,
+                    overrides,
+                    prefs.hideShortClips,
+                    prefs.hideWhatsAppAudio,
+                )
+                database.replaceCachedTracks(scanned)
+                val fp = mediaScanner.computeLibraryFingerprint(sources, prefs.hideShortClips, prefs.hideWhatsAppAudio)
+                scanned to fp
             }
+            preferencesManager.setLibraryFingerprint(fingerprint)
             _allTracks.value = tracks
+            // Keep current track metadata synced with newly scanned values
+            val tracksById = tracks.associateBy { it.id }
+            _playerState.update { state ->
+                state.copy(
+                    currentTrack = state.currentTrack?.let { tracksById[it.id] ?: it },
+                    queue = state.queue.mapNotNull { tracksById[it.id] },
+                )
+            }
             _isScanning.value = false
             maybeRestoreLastTrack()
         }
@@ -297,7 +377,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             val lastId = prefs.lastTrackId ?: return@launch
             val startIndex = tracks.indexOfFirst { it.id == lastId }
             if (startIndex >= 0) {
-                val mediaItems = tracks.map { it.toMediaItem() }
+                val mediaItems = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
                 ctrl.setMediaItems(mediaItems, startIndex, prefs.lastPositionMs.coerceAtLeast(0L))
                 ctrl.prepare()
                 ctrl.pause()
@@ -358,26 +438,28 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val ctrl = mediaController ?: return
-        val mediaItems = tracks.map { it.toMediaItem() }
-        ctrl.setMediaItems(mediaItems, safeIndex, 0L)
-        ctrl.prepare()
-        ctrl.play()
+        viewModelScope.launch {
+            val mediaItems = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
+            ctrl.setMediaItems(mediaItems, safeIndex, 0L)
+            ctrl.prepare()
+            ctrl.play()
 
-        val selected = tracks[safeIndex]
-        _playerState.update {
-            it.copy(
-                queue = tracks,
-                currentTrack = selected,
-                currentQueueIndex = safeIndex,
-                durationMs = selected.durationMs,
-                positionMs = 0L,
-            )
+            val selected = tracks[safeIndex]
+            _playerState.update {
+                it.copy(
+                    queue = tracks,
+                    currentTrack = selected,
+                    currentQueueIndex = safeIndex,
+                    durationMs = selected.durationMs,
+                    positionMs = 0L,
+                )
+            }
+            withContext(Dispatchers.IO) {
+                database.recordPlay(selected.id)
+                refreshTrackStatsOnly()
+            }
+            loadLyricsAndArtworkColorForTrackId(selected.id)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            database.recordPlay(selected.id)
-            refreshTrackStatsOnly()
-        }
-        loadLyricsAndArtworkColorForTrackId(selected.id)
     }
 
     fun playShuffled(tracks: List<Track>) {
@@ -466,14 +548,28 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addToQueue(track: Track) {
+        addTracksToQueue(listOf(track))
+    }
+
+    fun addTracksToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
         val ctrl = mediaController ?: return
         if (ctrl.mediaItemCount == 0) {
-            playQueue(listOf(track), 0)
+            playQueue(tracks, 0)
             return
         }
-        ctrl.addMediaItem(track.toMediaItem())
-        _playerState.update { it.copy(queue = it.queue + track) }
-        showMessage("تمت إضافة «${track.title}» لقائمة الانتظار")
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
+            ctrl.addMediaItems(items)
+            _playerState.update { it.copy(queue = it.queue + tracks) }
+            showMessage(
+                if (tracks.size == 1) {
+                    localized("تمت إضافة «${tracks.first().title}» لقائمة الانتظار", "Added \"${tracks.first().title}\" to queue")
+                } else {
+                    localized("تمت إضافة ${tracks.size} مقاطع لقائمة الانتظار", "Added ${tracks.size} tracks to queue")
+                },
+            )
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -497,12 +593,12 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         sleepTimerJob?.cancel()
         if (minutes == null || minutes <= 0) {
             _playerState.update { it.copy(sleepTimerRemainingMs = null) }
-            showMessage("تم إلغاء مؤقت النوم")
+            showMessage(localized("تم إلغاء مؤقت النوم", "Sleep timer cancelled"))
             return
         }
         val totalMs = minutes * 60_000L
         _playerState.update { it.copy(sleepTimerRemainingMs = totalMs) }
-        showMessage("سيتم إيقاف التشغيل بعد $minutes دقيقة")
+        showMessage(localized("سيتم إيقاف التشغيل بعد $minutes دقيقة", "Playback will pause in $minutes min"))
         sleepTimerJob = viewModelScope.launch {
             var remaining = totalMs
             while (remaining > 0L) {
@@ -512,8 +608,155 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             }
             mediaController?.pause()
             _playerState.update { it.copy(sleepTimerRemainingMs = null) }
-            showMessage("انتهى مؤقت النوم — تم إيقاف التشغيل")
+            showMessage(localized("انتهى مؤقت النوم — تم إيقاف التشغيل", "Sleep timer ended — paused"))
         }
+    }
+    // endregion
+
+    // region File Delete, Rename & Edit ID3
+    fun deleteTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { audioFileEditor.requestDeleteTracks(tracks) }
+            when (result) {
+                is FileOperationResult.Success -> finishDeletingTracks(tracks)
+                is FileOperationResult.NeedsUserConsent -> {
+                    _pendingFileAction.value = PendingFileAction.Delete(tracks, result.intentSender)
+                }
+                is FileOperationResult.Failure -> {
+                    showMessage(localized("تعذر حذف الملف: ${result.reason}", "Could not delete file: ${result.reason}"))
+                }
+            }
+        }
+    }
+
+    fun editTrackMetadataAndRename(
+        track: Track,
+        newBaseFileName: String,
+        newTitle: String,
+        newArtist: String,
+        newAlbum: String,
+    ) {
+        viewModelScope.launch {
+            val writeConsent = withContext(Dispatchers.IO) { audioFileEditor.requestWriteConsentIfNeeded(track) }
+            if (writeConsent != null) {
+                _pendingFileAction.value = PendingFileAction.Edit(
+                    track = track,
+                    newBaseFileName = newBaseFileName,
+                    newTitle = newTitle,
+                    newArtist = newArtist,
+                    newAlbum = newAlbum,
+                    intentSender = writeConsent,
+                )
+            } else {
+                performEditNow(track, newBaseFileName, newTitle, newArtist, newAlbum)
+            }
+        }
+    }
+
+    fun onFileConsentResult(granted: Boolean) {
+        val action = _pendingFileAction.value ?: return
+        _pendingFileAction.value = null
+        if (!granted) {
+            showMessage(localized("تم إلغاء العملية", "Operation cancelled"))
+            return
+        }
+        when (action) {
+            is PendingFileAction.Delete -> finishDeletingTracks(action.tracks)
+            is PendingFileAction.Edit -> {
+                viewModelScope.launch {
+                    performEditNow(
+                        track = action.track,
+                        newBaseFileName = action.newBaseFileName,
+                        newTitle = action.newTitle,
+                        newArtist = action.newArtist,
+                        newAlbum = action.newAlbum,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun performEditNow(
+        track: Track,
+        newBaseFileName: String,
+        newTitle: String,
+        newArtist: String,
+        newAlbum: String,
+    ) {
+        val cleanTitle = newTitle.trim().ifEmpty { track.title }
+        val cleanArtist = newArtist.trim().ifEmpty { track.artist }
+        val cleanAlbum = newAlbum.trim().ifEmpty { track.album }
+
+        val result = withContext(Dispatchers.IO) {
+            database.saveMetadataOverride(track.id, cleanTitle, cleanArtist, cleanAlbum)
+            audioFileEditor.applyRenameAndMetadata(
+                track = track,
+                newBaseFileName = newBaseFileName,
+                newTitle = cleanTitle,
+                newArtist = cleanArtist,
+                newAlbum = cleanAlbum,
+            )
+        }
+
+        when (result) {
+            is FileOperationResult.Success -> {
+                showMessage(localized("تم حفظ تعديلات الملف بنجاح", "File renamed & tags updated"))
+                scanLibrary()
+            }
+            is FileOperationResult.NeedsUserConsent -> {
+                _pendingFileAction.value = PendingFileAction.Edit(
+                    track = track,
+                    newBaseFileName = newBaseFileName,
+                    newTitle = cleanTitle,
+                    newArtist = cleanArtist,
+                    newAlbum = cleanAlbum,
+                    intentSender = result.intentSender,
+                )
+            }
+            is FileOperationResult.Failure -> {
+                // Even if OS prevented rewriting raw file, DB override is saved
+                showMessage(localized("تم تحديث البيانات داخل التطبيق", "Metadata updated in library"))
+                scanLibrary()
+            }
+        }
+    }
+
+    private fun finishDeletingTracks(tracks: List<Track>) {
+        val deletedIds = tracks.map { it.id }.toSet()
+        // Remove from active queue / stop if currently playing
+        mediaController?.let { ctrl ->
+            val currentQueue = _playerState.value.queue
+            val remaining = currentQueue.filterNot { it.id in deletedIds }
+            if (remaining.size != currentQueue.size) {
+                for (i in ctrl.mediaItemCount - 1 downTo 0) {
+                    if (ctrl.getMediaItemAt(i).mediaId in deletedIds) {
+                        ctrl.removeMediaItem(i)
+                    }
+                }
+                _playerState.update { state ->
+                    val nextCurrent = if (state.currentTrack?.id in deletedIds) {
+                        remaining.firstOrNull()
+                    } else {
+                        state.currentTrack
+                    }
+                    state.copy(queue = remaining, currentTrack = nextCurrent)
+                }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            deletedIds.forEach { database.deleteTrackReferences(it) }
+            refreshPlaylistsAndSources()
+        }
+        showMessage(
+            if (tracks.size == 1) {
+                localized("تم حذف «${tracks.first().title}»", "Deleted \"${tracks.first().title}\"")
+            } else {
+                localized("تم حذف ${tracks.size} ملفات بنجاح", "Deleted ${tracks.size} files")
+            },
+        )
+        scanLibrary()
     }
     // endregion
 
@@ -569,7 +812,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             database.createPlaylist(name)
             refreshPlaylistsAndSources()
         }
-        showMessage("تم إنشاء قائمة «${name.trim()}»")
+        showMessage(localized("تم إنشاء قائمة «${name.trim()}»", "Created playlist \"${name.trim()}\""))
     }
 
     fun renamePlaylist(playlistId: Long, newName: String) {
@@ -585,15 +828,26 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             database.deletePlaylist(playlistId)
             refreshPlaylistsAndSources()
         }
-        showMessage("تم حذف القائمة")
+        showMessage(localized("تم حذف القائمة", "Playlist deleted"))
     }
 
     fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        addTracksToPlaylist(playlistId, listOf(track))
+    }
+
+    fun addTracksToPlaylist(playlistId: Long, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            database.addTrackToPlaylist(playlistId, track.id)
+            database.addTracksToPlaylist(playlistId, tracks.map { it.id })
             refreshPlaylistsAndSources()
         }
-        showMessage("تمت الإضافة إلى القائمة")
+        showMessage(
+            if (tracks.size == 1) {
+                localized("تمت الإضافة إلى القائمة", "Added to playlist")
+            } else {
+                localized("تمت إضافة ${tracks.size} مقاطع إلى القائمة", "Added ${tracks.size} tracks to playlist")
+            },
+        )
     }
 
     fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
@@ -610,12 +864,13 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
-        val name = runCatching { DocumentFile.fromTreeUri(appContext, treeUri)?.name }.getOrNull() ?: "مجلد مستورد"
+        val name = runCatching { DocumentFile.fromTreeUri(appContext, treeUri)?.name }.getOrNull()
+            ?: localized("مجلد مستورد", "Imported Folder")
         viewModelScope.launch(Dispatchers.IO) {
             database.addImportedSource(treeUri.toString(), "FOLDER", name)
             refreshPlaylistsAndSources()
         }
-        showMessage("تم استيراد المجلد «$name»")
+        showMessage(localized("تم استيراد المجلد «$name»", "Imported folder \"$name\""))
         scanLibrary()
     }
 
@@ -629,12 +884,13 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                 }
-                val name = runCatching { DocumentFile.fromSingleUri(appContext, uri)?.name }.getOrNull() ?: "ملف صوتي"
+                val name = runCatching { DocumentFile.fromSingleUri(appContext, uri)?.name }.getOrNull()
+                    ?: localized("ملف صوتي", "Audio File")
                 database.addImportedSource(uri.toString(), "FILE", name)
             }
             refreshPlaylistsAndSources()
         }
-        showMessage("تم استيراد ${uris.size} ملف صوتي")
+        showMessage(localized("تم استيراد ${uris.size} ملف صوتي", "Imported ${uris.size} audio files"))
         scanLibrary()
     }
 
@@ -663,14 +919,13 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resolveLyrics(track: Track): LyricsContent? {
-        // 1. Custom lyrics saved by user in SQLite
         database.getCustomLyrics(track.id)?.let { saved ->
-            if (saved.isNotBlank()) return LyricsParser.parse(saved, sourceLabel = "محفوظة في أُنس")
+            if (saved.isNotBlank()) {
+                return LyricsParser.parse(saved, sourceLabel = localized("محفوظة في أُنس", "Saved in Ons"))
+            }
         }
-        // 2. Sibling .lrc or .txt file next to audio file
         LyricsParser.readSiblingLrcFile(track.filePath)?.let { return it }
 
-        // 3. Embedded ID3v2 USLT tag inside MP3
         return runCatching {
             appContext.contentResolver.openInputStream(Uri.parse(track.uri))?.use { stream ->
                 LyricsParser.extractId3Lyrics(stream)
@@ -682,10 +937,14 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         val track = _playerState.value.currentTrack ?: return
         viewModelScope.launch(Dispatchers.IO) {
             database.saveCustomLyrics(track.id, text)
-            val parsed = if (text.isBlank()) resolveLyrics(track) else LyricsParser.parse(text, "محفوظة في أُنس")
+            val parsed = if (text.isBlank()) {
+                resolveLyrics(track)
+            } else {
+                LyricsParser.parse(text, localized("محفوظة في أُنس", "Saved in Ons"))
+            }
             _playerState.update { it.copy(lyrics = parsed) }
         }
-        showMessage("تم حفظ النص / الكلمات")
+        showMessage(localized("تم حفظ النص / الكلمات", "Lyrics saved"))
     }
 
     fun importLyricsFileForCurrentTrack(uri: Uri) {
@@ -696,8 +955,10 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrNull()
             if (!content.isNullOrBlank()) {
                 database.saveCustomLyrics(track.id, content)
-                _playerState.update { it.copy(lyrics = LyricsParser.parse(content, "ملف مستورد")) }
-                showMessage("تم استيراد ملف الكلمات بنجاح")
+                _playerState.update {
+                    it.copy(lyrics = LyricsParser.parse(content, localized("ملف مستورد", "Imported file")))
+                }
+                showMessage(localized("تم استيراد ملف الكلمات بنجاح", "Lyrics file imported"))
             }
         }
     }
@@ -726,6 +987,10 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = query
     }
 
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch { preferencesManager.setLanguage(language) }
+    }
+
     fun setSortOption(option: SortOption) {
         viewModelScope.launch { preferencesManager.setSortOption(option) }
     }
@@ -743,6 +1008,36 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             preferencesManager.setHideShortClips(hide)
             scanLibrary()
         }
+    }
+
+    fun setHideWhatsAppAudio(hide: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideWhatsAppAudio(hide)
+            scanLibrary()
+        }
+    }
+
+    fun setInAppIslandEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setInAppIslandEnabled(enabled) }
+    }
+
+    fun setFloatingIslandEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setFloatingIslandEnabled(enabled)
+            if (enabled && Settings.canDrawOverlays(appContext)) {
+                DynamicIslandOverlayService.start(appContext)
+            } else {
+                DynamicIslandOverlayService.stop(appContext)
+            }
+        }
+    }
+
+    fun setPlayerLayoutStyle(style: PlayerLayoutStyle) {
+        viewModelScope.launch { preferencesManager.setPlayerLayoutStyle(style) }
+    }
+
+    fun showTransientMessage(msg: String) {
+        _statusMessage.value = msg
     }
 
     fun clearStatusMessage() {
@@ -790,13 +1085,31 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-private fun Track.toMediaItem(): MediaItem {
+private fun Track.toMediaItem(context: android.content.Context): MediaItem {
+    val artBytes = albumArtUri?.let { artStr ->
+        runCatching {
+            val parsed = Uri.parse(artStr)
+            if (parsed.scheme == "file") {
+                val f = File(parsed.path.orEmpty())
+                if (f.exists() && f.length() in 1..(1024 * 1024)) f.readBytes() else null
+            } else {
+                context.contentResolver.openInputStream(parsed)?.use { stream ->
+                    val bytes = stream.readBytes()
+                    if (bytes.size <= 1024 * 1024) bytes else null
+                }
+            }
+        }.getOrNull()
+    }
+
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
         .apply {
             albumArtUri?.let { setArtworkUri(Uri.parse(it)) }
+            if (artBytes != null) {
+                setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }
         }
         .build()
 

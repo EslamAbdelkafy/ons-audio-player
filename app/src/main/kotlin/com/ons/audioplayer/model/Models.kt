@@ -40,6 +40,16 @@ data class LyricsContent(
     val sourceLabel: String = "",
 )
 
+enum class AppLanguage {
+    ARABIC,
+    ENGLISH,
+}
+
+enum class PlayerLayoutStyle {
+    SPACIOUS,
+    COMPACT,
+}
+
 enum class ThemeMode(val labelAr: String) {
     SYSTEM("تلقائي (حسب النظام)"),
     DARK("الوضع الليلي"),

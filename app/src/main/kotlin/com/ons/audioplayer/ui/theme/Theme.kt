@@ -14,7 +14,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
+import com.ons.audioplayer.model.AppLanguage
 import com.ons.audioplayer.model.ThemeMode
+import com.ons.audioplayer.ui.i18n.LocalOnsStrings
+import com.ons.audioplayer.ui.i18n.stringsFor
 
 private val OnsDarkColors = darkColorScheme(
     primary = EmeraldPrimaryDark,
@@ -54,6 +57,7 @@ private val OnsLightColors = lightColorScheme(
 
 @Composable
 fun OnsTheme(
+    language: AppLanguage = AppLanguage.ARABIC,
     themeMode: ThemeMode = ThemeMode.DARK,
     dynamicAccentColor: Color? = null,
     content: @Composable () -> Unit,
@@ -85,7 +89,13 @@ fun OnsTheme(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val layoutDir = if (language == AppLanguage.ARABIC) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val strings = stringsFor(language)
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides layoutDir,
+        LocalOnsStrings provides strings,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = OnsTypography,

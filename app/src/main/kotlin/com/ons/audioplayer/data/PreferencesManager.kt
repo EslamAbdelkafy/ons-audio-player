@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ons.audioplayer.model.AppLanguage
+import com.ons.audioplayer.model.PlayerLayoutStyle
 import com.ons.audioplayer.model.RepeatModeUi
 import com.ons.audioplayer.model.SortOption
 import com.ons.audioplayer.model.ThemeMode
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.map
 private val Context.onsDataStore by preferencesDataStore(name = "ons_preferences")
 
 data class UserPreferences(
+    val language: AppLanguage = AppLanguage.ARABIC,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val visualizerStyle: VisualizerStyle = VisualizerStyle.BARS,
     val sortOption: SortOption = SortOption.TITLE_ASC,
@@ -30,12 +33,18 @@ data class UserPreferences(
     val bassBoostStrength: Int = 0,
     val lastTrackId: String? = null,
     val lastPositionMs: Long = 0L,
-    val hideShortClips: Boolean = false,
+    val hideShortClips: Boolean = true,
+    val hideWhatsAppAudio: Boolean = true,
+    val inAppIslandEnabled: Boolean = true,
+    val floatingIslandEnabled: Boolean = false,
+    val playerLayoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.SPACIOUS,
+    val lastLibraryFingerprint: String = "",
 )
 
 class PreferencesManager(private val context: Context) {
 
     private object Keys {
+        val LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val VISUALIZER_STYLE = stringPreferencesKey("visualizer_style")
         val SORT_OPTION = stringPreferencesKey("sort_option")
@@ -49,10 +58,17 @@ class PreferencesManager(private val context: Context) {
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val HIDE_SHORT_CLIPS = booleanPreferencesKey("hide_short_clips")
+        val HIDE_WHATSAPP_AUDIO = booleanPreferencesKey("hide_whatsapp_audio")
+        val IN_APP_ISLAND = booleanPreferencesKey("in_app_island")
+        val FLOATING_ISLAND = booleanPreferencesKey("floating_island")
+        val PLAYER_LAYOUT = stringPreferencesKey("player_layout_style")
+        val LIBRARY_FINGERPRINT = stringPreferencesKey("library_fingerprint")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.onsDataStore.data.map { prefs ->
         UserPreferences(
+            language = prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
+                ?: AppLanguage.ARABIC,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.DARK,
             visualizerStyle = prefs[Keys.VISUALIZER_STYLE]?.let { runCatching { VisualizerStyle.valueOf(it) }.getOrNull() }
@@ -69,8 +85,18 @@ class PreferencesManager(private val context: Context) {
             bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
             lastTrackId = prefs[Keys.LAST_TRACK_ID],
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
-            hideShortClips = prefs[Keys.HIDE_SHORT_CLIPS] ?: false,
+            hideShortClips = prefs[Keys.HIDE_SHORT_CLIPS] ?: true,
+            hideWhatsAppAudio = prefs[Keys.HIDE_WHATSAPP_AUDIO] ?: true,
+            inAppIslandEnabled = prefs[Keys.IN_APP_ISLAND] ?: true,
+            floatingIslandEnabled = prefs[Keys.FLOATING_ISLAND] ?: false,
+            playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT]?.let { runCatching { PlayerLayoutStyle.valueOf(it) }.getOrNull() }
+                ?: PlayerLayoutStyle.SPACIOUS,
+            lastLibraryFingerprint = prefs[Keys.LIBRARY_FINGERPRINT] ?: "",
         )
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.onsDataStore.edit { it[Keys.LANGUAGE] = language.name }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -115,5 +141,25 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setHideShortClips(hide: Boolean) {
         context.onsDataStore.edit { it[Keys.HIDE_SHORT_CLIPS] = hide }
+    }
+
+    suspend fun setHideWhatsAppAudio(hide: Boolean) {
+        context.onsDataStore.edit { it[Keys.HIDE_WHATSAPP_AUDIO] = hide }
+    }
+
+    suspend fun setInAppIslandEnabled(enabled: Boolean) {
+        context.onsDataStore.edit { it[Keys.IN_APP_ISLAND] = enabled }
+    }
+
+    suspend fun setFloatingIslandEnabled(enabled: Boolean) {
+        context.onsDataStore.edit { it[Keys.FLOATING_ISLAND] = enabled }
+    }
+
+    suspend fun setPlayerLayoutStyle(style: PlayerLayoutStyle) {
+        context.onsDataStore.edit { it[Keys.PLAYER_LAYOUT] = style.name }
+    }
+
+    suspend fun setLibraryFingerprint(fingerprint: String) {
+        context.onsDataStore.edit { it[Keys.LIBRARY_FINGERPRINT] = fingerprint }
     }
 }
