@@ -215,6 +215,24 @@ class AudioEffectsManager(private val context: Context) {
 
     fun applyPreset(presetId: Int): EqualizerState {
         val current = _equalizerState.value
+        if (presetId == 5) {
+            applyBandLevelsToHardware(current.bandLevelsMb)
+            runCatching { equalizer?.enabled = true }
+            runCatching {
+                bassBoost?.let { bb ->
+                    if (bb.strengthSupported) {
+                        bb.enabled = current.bassBoostStrength > 0
+                        bb.setStrength(current.bassBoostStrength.coerceIn(0, 1000).toShort())
+                    }
+                }
+            }
+            val updated = current.copy(
+                enabled = true,
+                presetId = 5,
+            )
+            _equalizerState.value = updated
+            return updated
+        }
         val preset = DefaultEqualizerPresets.all.firstOrNull { it.id == presetId }
             ?: DefaultEqualizerPresets.all.first()
         val maxAbs = maxOf(kotlin.math.abs(current.minLevelMb), kotlin.math.abs(current.maxLevelMb))

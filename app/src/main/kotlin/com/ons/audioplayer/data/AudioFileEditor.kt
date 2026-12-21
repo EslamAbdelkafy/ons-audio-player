@@ -73,8 +73,20 @@ object Id3TagWriter {
                     if (frameSize <= 0 || offset + frameSize > tagEnd) break
 
                     if (frameId !in replacedFrames && frameId.all { it in 'A'..'Z' || it in '0'..'9' }) {
-                        val framePayload = originalBytes.copyOfRange(offset, offset + frameSize)
-                        preservedFrames.add(buildRawFrameV23(frameId, framePayload, frameFlags0, frameFlags1))
+                        if (majorVersion == 4) {
+                            val flags1Int = frameFlags1.toInt() and 0xFF
+                            // Skip v2.4 frames using unsynchronisation (0x02), encryption (0x04), or compression (0x08)
+                            if ((flags1Int and 0x0E) == 0) {
+                                val payloadStart = if ((flags1Int and 0x01) != 0) offset + 4 else offset
+                                if (payloadStart < offset + frameSize) {
+                                    val framePayload = originalBytes.copyOfRange(payloadStart, offset + frameSize)
+                                    preservedFrames.add(buildRawFrameV23(frameId, framePayload, 0, 0))
+                                }
+                            }
+                        } else {
+                            val framePayload = originalBytes.copyOfRange(offset, offset + frameSize)
+                            preservedFrames.add(buildRawFrameV23(frameId, framePayload, frameFlags0, frameFlags1))
+                        }
                     }
                     offset += frameSize
                 }
@@ -249,9 +261,13 @@ class AudioFileEditor(private val context: Context) {
                             artist = newArtist.trim(),
                             album = newAlbum.trim(),
                         )
-                        context.contentResolver.openFileDescriptor(uri, "w")?.use { pfd ->
-                            FileOutputStream(pfd.fileDescriptor).use { out ->
+                        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "wt") }.getOrNull()
+                            ?: context.contentResolver.openFileDescriptor(uri, "rw")
+                        pfd?.use { descriptor ->
+                            FileOutputStream(descriptor.fileDescriptor).use { out ->
+                                out.channel.position(0L)
                                 out.write(updatedBytes)
+                                out.channel.truncate(updatedBytes.size.toLong())
                                 out.flush()
                             }
                         }

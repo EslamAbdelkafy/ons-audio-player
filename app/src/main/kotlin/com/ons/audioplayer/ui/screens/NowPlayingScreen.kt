@@ -69,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -370,7 +369,7 @@ fun NowPlayingScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${track.artist} • ${track.album}",
+                        text = "${strings.displayArtist(track.artist)} • ${strings.displayAlbum(track.album)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -751,7 +750,7 @@ private fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = lyrics?.sourceLabel?.ifEmpty { strings.panelLyrics } ?: strings.noLyricsYet,
+                    text = lyrics?.sourceLabel?.let { strings.displayLyricsSource(it) } ?: strings.noLyricsYet,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -896,7 +895,7 @@ private fun QueuePanel(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = item.artist,
+                                    text = strings.displayArtist(item.artist),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

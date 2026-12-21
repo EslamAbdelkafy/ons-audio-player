@@ -90,7 +90,9 @@ fun TrackRow(
     onDeleteTrack: () -> Unit,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isDragging: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    leadingDragHandle: (@Composable () -> Unit)? = null,
     extraRemoveAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -98,6 +100,7 @@ fun TrackRow(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val rowColor = when {
+        isDragging -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
         selectionMode && isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
         isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.surface
@@ -126,6 +129,9 @@ fun TrackRow(
                     checked = isSelected,
                     onCheckedChange = { onClick() },
                 )
+                Spacer(modifier = Modifier.width(4.dp))
+            } else if (leadingDragHandle != null) {
+                leadingDragHandle()
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
@@ -168,7 +174,7 @@ fun TrackRow(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${track.artist} • ${formatDuration(track.durationMs)}",
+                    text = "${strings.displayArtist(track.artist)} • ${formatDuration(track.durationMs)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -360,6 +366,7 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalOnsStrings.current
     val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     Surface(
@@ -396,7 +403,7 @@ fun MiniPlayerBar(
                         modifier = Modifier.basicMarquee(),
                     )
                     Text(
-                        text = track.artist,
+                        text = strings.displayArtist(track.artist),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -449,8 +456,8 @@ fun TrackInfoDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoRow(strings.titleLabel, track.title)
-                InfoRow(strings.artistLabel, track.artist)
-                InfoRow(strings.albumLabel, track.album)
+                InfoRow(strings.artistLabel, strings.displayArtist(track.artist))
+                InfoRow(strings.albumLabel, strings.displayAlbum(track.album))
                 InfoRow(strings.durationLabel, formatDuration(track.durationMs))
                 InfoRow(strings.folderLabel, track.folderName)
                 InfoRow(strings.typeLabel, track.mimeType ?: "audio/mpeg")

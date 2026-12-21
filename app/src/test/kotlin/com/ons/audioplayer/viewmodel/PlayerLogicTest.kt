@@ -2,10 +2,13 @@ package com.ons.audioplayer.viewmodel
 
 import com.ons.audioplayer.audio.AudioEffectsManager
 import com.ons.audioplayer.data.MediaScanner
+import com.ons.audioplayer.model.AppLanguage
 import com.ons.audioplayer.model.SortOption
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.formatDuration
 import com.ons.audioplayer.model.formatFileSize
+import com.ons.audioplayer.model.reorderList
+import com.ons.audioplayer.ui.i18n.stringsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -121,5 +124,30 @@ class PlayerLogicTest {
                 "Quran",
             ),
         )
+        assertFalse(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/Music/Private/recitation.mp3",
+                "/storage/emulated/0/Music/Private",
+                "Private",
+            ),
+        )
+        assertTrue(
+            MediaScanner.shouldExcludeSystemOrWhatsApp(
+                "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio/Sent/AUD-001.mp3",
+                "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio/Sent",
+                "Sent",
+            ),
+        )
+        assertEquals("Unknown", stringsFor(AppLanguage.ENGLISH).displayArtist("غير معروف"))
+        assertEquals("No Album", stringsFor(AppLanguage.ENGLISH).displayAlbum("بدون ألبوم"))
+    }
+
+    @Test
+    fun reorderList_movesItemsUpAndDownCleanly() {
+        val original = listOf("A", "B", "C", "D")
+        assertEquals(listOf("C", "A", "B", "D"), reorderList(original, 2, 0))
+        assertEquals(listOf("B", "C", "A", "D"), reorderList(original, 0, 2))
+        assertEquals(original, reorderList(original, -1, 2))
+        assertEquals(original, reorderList(original, 1, 9))
     }
 }

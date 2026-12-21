@@ -216,6 +216,45 @@ data class OnsStrings(
     }
 
     fun presetName(id: Int): String = eqPresetNames[id] ?: eqPresetNames[0].orEmpty()
+
+    fun displayArtist(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() ||
+            trimmed == "غير معروف" ||
+            trimmed.equals("Unknown", ignoreCase = true) ||
+            trimmed.equals("<unknown>", ignoreCase = true)
+        ) {
+            unknownArtist
+        } else {
+            raw
+        }
+    }
+
+    fun displayAlbum(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() ||
+            trimmed == "بدون ألبوم" ||
+            trimmed.equals("No Album", ignoreCase = true) ||
+            trimmed.equals("<unknown>", ignoreCase = true)
+        ) {
+            unknownAlbum
+        } else {
+            raw
+        }
+    }
+
+    fun displayLyricsSource(raw: String): String {
+        val trimmed = raw.trim()
+        val isEn = appName == "Ons"
+        return when {
+            trimmed.isEmpty() -> panelLyrics
+            trimmed == "مدمجة في الملف (ID3)" -> if (isEn) "Embedded (ID3)" else trimmed
+            trimmed == "محفوظة في أُنس" || trimmed == "Saved in Ons" -> if (isEn) "Saved in Ons" else "محفوظة في أُنس"
+            trimmed == "ملف مستورد" || trimmed == "Imported file" -> if (isEn) "Imported file" else "ملف مستورد"
+            trimmed.startsWith("ملف ") -> if (isEn) "${trimmed.removePrefix("ملف ")} File" else trimmed
+            else -> raw
+        }
+    }
 }
 
 val ArabicStrings = OnsStrings(
@@ -369,7 +408,7 @@ val ArabicStrings = OnsStrings(
     importedFileType = "ملف صوتي مستورد",
     aboutSection = "عن تطبيق أُنس",
     aboutDesc = "أُنس — مشغّل صوتيات وملفات MP3 عصري وهادئ لأندرويد، يدعم التشغيل بالخلفية، Dynamic Island، قوائم الاستماع، التحديد المتعدد، تعديل وحذف الملفات، الكلمات المتزامنة (.lrc)، معادل الصوت، وسرعة التشغيل.",
-    versionLabel = "الإصدار 1.1.1",
+    versionLabel = "الإصدار 1.1.3",
     repeatOff = "بدون تكرار",
     repeatAll = "تكرار القائمة",
     repeatOne = "تكرار المقطع",
@@ -530,7 +569,7 @@ val EnglishStrings = OnsStrings(
     importedFileType = "Imported Audio File",
     aboutSection = "About Ons",
     aboutDesc = "Ons is a serene, modern native Android MP3 & audio player supporting background playback, Dynamic Island, playlists, multi-select, file editing & deletion, synced LRC lyrics, 5-band Equalizer, and playback speed.",
-    versionLabel = "Version 1.1.1",
+    versionLabel = "Version 1.1.3",
     repeatOff = "Repeat Off",
     repeatAll = "Repeat All",
     repeatOne = "Repeat One",

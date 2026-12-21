@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -95,8 +96,11 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
 
     var hasNotificationPermission by remember {
         mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+            NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                (
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    ),
         )
     }
 
@@ -105,8 +109,11 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasAudioPermission = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
-                hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                hasNotificationPermission = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                    (
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                        )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -196,6 +203,11 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
     }
 
     var isPlayerExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(playerState.currentTrack) {
+        if (playerState.currentTrack == null) {
+            isPlayerExpanded = false
+        }
+    }
     var showEqualizer by remember { mutableStateOf(false) }
     var infoTrack by remember { mutableStateOf<Track?>(null) }
     var editingTrack by remember { mutableStateOf<Track?>(null) }
@@ -325,6 +337,7 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
                                 onRenamePlaylist = viewModel::renamePlaylist,
                                 onDeletePlaylist = viewModel::deletePlaylist,
                                 onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                onReorderPlaylistTracks = viewModel::reorderPlaylistTracks,
                                 onPlayQueue = { list, idx -> viewModel.playQueue(list, idx) },
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onAddToQueue = viewModel::addToQueue,

@@ -2,6 +2,8 @@ package com.ons.audioplayer.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
@@ -40,23 +44,33 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.ons.audioplayer.model.Playlist
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.ui.components.MultiSelectActionBar
 import com.ons.audioplayer.ui.components.TrackRow
 import com.ons.audioplayer.ui.i18n.LocalOnsStrings
 import com.ons.audioplayer.ui.theme.RoseFavorite
+import kotlinx.coroutines.launch
 
 private sealed interface OpenedPlaylist {
     data class Smart(val key: String) : OpenedPlaylist
@@ -73,6 +87,7 @@ fun PlaylistsScreen(
     onRenamePlaylist: (Long, String) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
     onRemoveTrackFromPlaylist: (Long, String) -> Unit,
+    onReorderPlaylistTracks: (Long, List<String>) -> Unit,
     onPlayQueue: (List<Track>, Int) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
@@ -150,6 +165,19 @@ fun PlaylistsScreen(
             }
         }
 
+        val workingTracks = remember(customId) { mutableStateListOf<Track>() }
+        var draggedTrackId by remember(customId) { mutableStateOf<String?>(null) }
+        var draggedOffsetY by remember(customId) { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(list, draggedTrackId) {
+            if (draggedTrackId == null) {
+                workingTracks.clear()
+                workingTracks.addAll(list)
+            }
+        }
+
+        val displayTracks = if (customId != null && workingTracks.isNotEmpty()) workingTracks else list
+
         Column(modifier = Modifier.fillMaxSize()) {
             if (selectionMode) {
                 val selectedTracks = remember(list, selectedIds) { list.filter { it.id in selectedIds } }
@@ -204,7 +232,7 @@ fun PlaylistsScreen(
                         IconButton(onClick = { selectionMode = true }) {
                             Icon(Icons.Rounded.CheckBox, contentDescription = strings.selectMode)
                         }
-                        FilledTonalButton(onClick = { onPlayQueue(list, 0) }) {
+                        FilledTonalButton(onClick = { onPlayQueue(displayTracks.toList(), 0) }) {
                             Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(strings.playAll)
@@ -222,24 +250,120 @@ fun PlaylistsScreen(
                     )
                 }
             } else {
+                val listState = rememberLazyListState()
+                val scope = rememberCoroutineScope()
+                val haptics = LocalHapticFeedback.current
+
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 140.dp),
                 ) {
-                    itemsIndexed(list, key = { _, t -> t.id }) { idx, track ->
+                    itemsIndexed(displayTracks, key = { _, t -> t.id }) { idx, track ->
+                        val isDraggingThis = draggedTrackId == track.id
                         TrackRow(
                             track = track,
                             isCurrent = track.id == currentTrackId,
                             isPlaying = isPlaying,
                             selectionMode = selectionMode,
                             isSelected = track.id in selectedIds,
+                            isDragging = isDraggingThis,
+                            modifier = Modifier
+                                .zIndex(if (isDraggingThis) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDraggingThis) draggedOffsetY else 0f
+                                    scaleX = if (isDraggingThis) 1.02f else 1f
+                                    scaleY = if (isDraggingThis) 1.02f else 1f
+                                    shadowElevation = if (isDraggingThis) 16f else 0f
+                                },
+                            leadingDragHandle = if (customId != null && !selectionMode) {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .pointerInput(track.id, customId) {
+                                                detectDragGestures(
+                                                    onDragStart = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        draggedTrackId = track.id
+                                                        draggedOffsetY = 0f
+                                                    },
+                                                    onDragEnd = {
+                                                        val finalIds = workingTracks.map { it.id }
+                                                        draggedTrackId = null
+                                                        draggedOffsetY = 0f
+                                                        onReorderPlaylistTracks(customId, finalIds)
+                                                    },
+                                                    onDragCancel = {
+                                                        val finalIds = workingTracks.map { it.id }
+                                                        draggedTrackId = null
+                                                        draggedOffsetY = 0f
+                                                        onReorderPlaylistTracks(customId, finalIds)
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        draggedOffsetY += dragAmount.y
+
+                                                        val curIdx = workingTracks.indexOfFirst { it.id == track.id }
+                                                        if (curIdx == -1) return@detectDragGestures
+                                                        val visible = listState.layoutInfo.visibleItemsInfo
+                                                        val curInfo = visible.firstOrNull { it.key == track.id }
+                                                            ?: return@detectDragGestures
+                                                        val curCenter = curInfo.offset + (curInfo.size / 2f) + draggedOffsetY
+
+                                                        if (draggedOffsetY < 0f && curIdx > 0) {
+                                                            val prevInfo = visible.firstOrNull { it.index == curIdx - 1 }
+                                                            if (prevInfo != null && curCenter < prevInfo.offset + prevInfo.size / 2f) {
+                                                                val moved = workingTracks.removeAt(curIdx)
+                                                                workingTracks.add(curIdx - 1, moved)
+                                                                draggedOffsetY += prevInfo.size
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        } else if (draggedOffsetY > 0f && curIdx < workingTracks.lastIndex) {
+                                                            val nextInfo = visible.firstOrNull { it.index == curIdx + 1 }
+                                                            if (nextInfo != null && curCenter > nextInfo.offset + nextInfo.size / 2f) {
+                                                                val moved = workingTracks.removeAt(curIdx)
+                                                                workingTracks.add(curIdx + 1, moved)
+                                                                draggedOffsetY -= nextInfo.size
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
+
+                                                        // Gentle auto-scroll near top or bottom of viewport
+                                                        val viewportStart = listState.layoutInfo.viewportStartOffset
+                                                        val viewportEnd = listState.layoutInfo.viewportEndOffset
+                                                        if (curCenter < viewportStart + 110f) {
+                                                            scope.launch { listState.scrollBy(-18f) }
+                                                        } else if (curCenter > viewportEnd - 150f) {
+                                                            scope.launch { listState.scrollBy(18f) }
+                                                        }
+                                                    },
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = null,
+                                            tint = if (isDraggingThis) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             onClick = {
                                 if (selectionMode) {
                                     val next = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
                                     selectedIds = next
                                     if (next.isEmpty()) selectionMode = false
                                 } else {
-                                    onPlayQueue(list, idx)
+                                    val currentIndex = displayTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    onPlayQueue(displayTracks.toList(), currentIndex)
                                 }
                             },
                             onLongClick = {

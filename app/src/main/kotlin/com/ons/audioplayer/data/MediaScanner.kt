@@ -308,26 +308,6 @@ class MediaScanner(private val context: Context) {
         }
     }
 
-    private fun extractAndCacheEmbeddedArt(uri: Uri, key: String): String? {
-        val artDir = File(context.cacheDir, "artwork").apply { mkdirs() }
-        val cachedFile = File(artDir, "$key.jpg")
-        if (cachedFile.exists() && cachedFile.length() > 0L) {
-            return Uri.fromFile(cachedFile).toString()
-        }
-
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, uri)
-            val bytes = retriever.embeddedPicture ?: return null
-            cachedFile.writeBytes(bytes)
-            Uri.fromFile(cachedFile).toString()
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }
-
     private fun saveArtworkBytes(key: String, bytes: ByteArray): String? {
         return runCatching {
             val artDir = File(context.cacheDir, "artwork").apply { mkdirs() }
@@ -367,6 +347,8 @@ class MediaScanner(private val context: Context) {
             "/android/data/",
             "/miui/sound_recorder/call_rec",
             "/telegram/telegram audio/sent",
+            "/telegram/telegram audio/private",
+            "/telegram/telegram voice",
         )
 
         private val excludedFolderNames = setOf(
@@ -374,8 +356,6 @@ class MediaScanner(private val context: Context) {
             "whatsapp voice notes",
             "whatsapp business audio",
             "whatsapp business voice notes",
-            "sent",
-            "private",
             "notifications",
             "ringtones",
             "alarms",

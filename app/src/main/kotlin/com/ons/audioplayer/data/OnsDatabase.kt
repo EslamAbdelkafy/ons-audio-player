@@ -209,6 +209,29 @@ class OnsDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             arrayOf(playlistId.toString(), trackId),
         )
     }
+
+    fun reorderPlaylistTracks(playlistId: Long, orderedTrackIds: List<String>) {
+        if (orderedTrackIds.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = getTrackIdsForPlaylist(db, playlistId)
+            val orderedSet = orderedTrackIds.toSet()
+            val merged = orderedTrackIds + existing.filter { it !in orderedSet }
+            merged.forEachIndexed { index, trackId ->
+                val values = ContentValues().apply { put("position", index) }
+                db.update(
+                    "playlist_tracks",
+                    values,
+                    "playlist_id = ? AND track_id = ?",
+                    arrayOf(playlistId.toString(), trackId),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
     // endregion
 
     // region Track Stats (Favorites & Play History)

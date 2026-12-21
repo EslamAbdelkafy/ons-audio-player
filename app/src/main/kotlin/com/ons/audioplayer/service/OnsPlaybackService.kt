@@ -4,36 +4,51 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
+import com.google.common.collect.ImmutableList
 import com.ons.audioplayer.MainActivity
 import com.ons.audioplayer.R
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.Executors
 
 class OnsPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var notificationProvider: OnsMediaNotificationProvider? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         ensureMediaNotificationChannel()
-
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId(CHANNEL_ID)
-            .setChannelName(R.string.notification_channel_name)
-            .setNotificationId(NOTIFICATION_ID)
-            .build()
-        notificationProvider.setSmallIcon(R.drawable.ic_notification_audio)
-        setMediaNotificationProvider(notificationProvider)
+        val provider = OnsMediaNotificationProvider(this)
+        notificationProvider = provider
+        setMediaNotificationProvider(provider)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -50,16 +65,6 @@ class OnsPlaybackService : MediaSessionService() {
             AudioSessionHolder.update(player.audioSessionId)
         }
 
-        player.addListener(
-            object : Player.Listener {
-                override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                    if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-                        AudioSessionHolder.update(audioSessionId)
-                    }
-                }
-            },
-        )
-
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -75,13 +80,18 @@ class OnsPlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
         addSession(session)
+
+        player.addListener(
+            object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
+                        AudioSessionHolder.update(audioSessionId)
+                    }
+                }
+            },
+        )
     }
 
-    /**
-     * Creates a silent, high-visibility media notification channel so Android SystemUI,
-     * Lock Screen, and OEM Dynamic Islands (HyperOS, OneUI Now Bar, Live Alerts) recognize
-     * and display playback controls like the phone's official music player.
-     */
     private fun ensureMediaNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
@@ -91,7 +101,7 @@ class OnsPlaybackService : MediaSessionService() {
                     getString(R.string.notification_channel_name),
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "System media playback controls for Ons"
+                    description = "System media playback controls and lockscreen notification for Ons"
                     setSound(null, null)
                     enableVibration(false)
                     enableLights(false)
@@ -115,6 +125,8 @@ class OnsPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        notificationProvider?.shutdown()
+        notificationProvider = null
         AudioSessionHolder.clear()
         mediaSession?.run {
             player.release()
@@ -125,7 +137,227 @@ class OnsPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        const val CHANNEL_ID = "ons_media_controls_v2"
+        const val CHANNEL_ID = "ons_media_controls_v3"
         const val NOTIFICATION_ID = 1001
+    }
+}
+
+/**
+ * Deterministic Media3 Notification Provider that builds a full Android MediaStyle notification
+ * with explicit Prev / Play-Pause / Next actions, compact view indices (0, 1, 2), CATEGORY_TRANSPORT,
+ * VISIBILITY_PUBLIC, and non-blocking async artwork loading with LRU caching.
+ */
+@OptIn(UnstableApi::class)
+private class OnsMediaNotificationProvider(
+    private val context: Context,
+) : MediaNotification.Provider {
+
+    private val bitmapCache = LruCache<String, Bitmap>(12)
+    private val failedArtUris: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val pendingUris: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var isShutDown = false
+    private var fallbackBitmap: Bitmap? = null
+
+    override fun createNotification(
+        mediaSession: MediaSession,
+        customLayout: ImmutableList<CommandButton>,
+        actionFactory: MediaNotification.ActionFactory,
+        onNotificationChangedCallback: MediaNotification.Provider.Callback,
+    ): MediaNotification {
+        val artworkUri = mediaSession.player.mediaMetadata.artworkUri
+        val uriKey = artworkUri?.toString()
+
+        if (uriKey == null || uriKey in failedArtUris) {
+            return buildMediaNotification(mediaSession, actionFactory, getOrCreateFallbackBitmap())
+        }
+
+        val cached = bitmapCache.get(uriKey)
+        if (cached != null) {
+            return buildMediaNotification(mediaSession, actionFactory, cached)
+        }
+
+        if (!isShutDown && pendingUris.add(uriKey)) {
+            decodeExecutor.execute {
+                try {
+                    if (isShutDown) return@execute
+                    val decoded = decodeArtworkDownsampled(artworkUri)
+                    if (decoded != null) {
+                        bitmapCache.put(uriKey, decoded)
+                        mainHandler.post {
+                            if (!isShutDown && mediaSession.player.mediaMetadata.artworkUri?.toString() == uriKey) {
+                                onNotificationChangedCallback.onNotificationChanged(
+                                    buildMediaNotification(mediaSession, actionFactory, decoded),
+                                )
+                            }
+                        }
+                    } else {
+                        failedArtUris.add(uriKey)
+                    }
+                } finally {
+                    pendingUris.remove(uriKey)
+                }
+            }
+        }
+
+        return buildMediaNotification(mediaSession, actionFactory, getOrCreateFallbackBitmap())
+    }
+
+    private fun buildMediaNotification(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory,
+        largeIcon: Bitmap,
+    ): MediaNotification {
+        val player = mediaSession.player
+        val metadata = player.mediaMetadata
+        val title = metadata.title?.toString()?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.app_name)
+        val artist = metadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: ""
+        val album = metadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+        val isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+
+        val prevAction = actionFactory.createMediaAction(
+            mediaSession,
+            IconCompat.createWithResource(context, R.drawable.ic_notif_prev),
+            "Previous",
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+        )
+        val playPauseAction = actionFactory.createMediaAction(
+            mediaSession,
+            IconCompat.createWithResource(
+                context,
+                if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play,
+            ),
+            if (isPlaying) "Pause" else "Play",
+            Player.COMMAND_PLAY_PAUSE,
+        )
+        val nextAction = actionFactory.createMediaAction(
+            mediaSession,
+            IconCompat.createWithResource(context, R.drawable.ic_notif_next),
+            "Next",
+            Player.COMMAND_SEEK_TO_NEXT,
+        )
+
+        val builder = NotificationCompat.Builder(context, OnsPlaybackService.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_audio)
+            .setLargeIcon(largeIcon)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setSubText(album)
+            .setContentIntent(mediaSession.sessionActivity)
+            .setDeleteIntent(
+                actionFactory.createMediaActionPendingIntent(
+                    mediaSession,
+                    Player.COMMAND_STOP.toLong(),
+                ),
+            )
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setOngoing(isPlaying)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .addAction(prevAction)
+            .addAction(playPauseAction)
+            .addAction(nextAction)
+            .setStyle(
+                MediaStyleNotificationHelper.MediaStyle(mediaSession)
+                    .setShowActionsInCompactView(0, 1, 2),
+            )
+
+        return MediaNotification(OnsPlaybackService.NOTIFICATION_ID, builder.build())
+    }
+
+    override fun handleCustomCommand(
+        session: MediaSession,
+        action: String,
+        extras: Bundle,
+    ): Boolean = false
+
+    fun shutdown() {
+        isShutDown = true
+        mainHandler.removeCallbacksAndMessages(null)
+        decodeExecutor.shutdownNow()
+        bitmapCache.evictAll()
+        pendingUris.clear()
+        failedArtUris.clear()
+    }
+
+    private fun decodeArtworkDownsampled(artworkUri: Uri): Bitmap? {
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (artworkUri.scheme == "file") {
+                val file = File(artworkUri.path.orEmpty())
+                if (!file.exists()) return null
+                BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+            } else {
+                context.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                } ?: return null
+            }
+
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+            var sampleSize = 1
+            while (boundsOpts.outWidth / sampleSize > MAX_ARTWORK_DIM ||
+                boundsOpts.outHeight / sampleSize > MAX_ARTWORK_DIM
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            if (artworkUri.scheme == "file") {
+                BitmapFactory.decodeFile(artworkUri.path.orEmpty(), decodeOpts)
+            } else {
+                context.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun getOrCreateFallbackBitmap(): Bitmap {
+        fallbackBitmap?.let { return it }
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B2E2B") }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E2B963")
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+        canvas.drawCircle(size / 2f, size / 2f, 92f, ringPaint)
+
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val heights = floatArrayOf(46f, 82f, 114f, 82f, 46f)
+        val colors = intArrayOf(
+            Color.parseColor("#10B981"),
+            Color.parseColor("#E2B963"),
+            Color.WHITE,
+            Color.parseColor("#E2B963"),
+            Color.parseColor("#10B981"),
+        )
+        val barWidth = 14f
+        val gap = 12f
+        val totalWidth = heights.size * barWidth + (heights.size - 1) * gap
+        var x = (size - totalWidth) / 2f
+        heights.forEachIndexed { idx, h ->
+            barPaint.color = colors[idx]
+            val top = (size - h) / 2f
+            canvas.drawRoundRect(x, top, x + barWidth, top + h, 7f, 7f, barPaint)
+            x += barWidth + gap
+        }
+        fallbackBitmap = bmp
+        return bmp
+    }
+
+    companion object {
+        private const val MAX_ARTWORK_DIM = 512
     }
 }

@@ -4,10 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentSender
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
@@ -56,7 +53,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 
 sealed interface PendingFileAction {
@@ -148,6 +144,9 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (cached.isNotEmpty()) {
                 _allTracks.value = cached
+                if (mediaController != null && _playerState.value.queue.isEmpty()) {
+                    mediaController?.let { syncPlayerStateFromController(it) }
+                }
                 maybeRestoreLastTrack()
             }
 
@@ -294,7 +293,17 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncPlayerStateFromController(controller: MediaController) {
         val currentId = controller.currentMediaItem?.mediaId
-        val queue = _playerState.value.queue
+        val queue = if (_playerState.value.queue.isEmpty() &&
+            controller.mediaItemCount > 0 &&
+            _allTracks.value.isNotEmpty()
+        ) {
+            val byId = _allTracks.value.associateBy { it.id }
+            (0 until controller.mediaItemCount).mapNotNull { idx ->
+                byId[controller.getMediaItemAt(idx).mediaId]
+            }.ifEmpty { _playerState.value.queue }
+        } else {
+            _playerState.value.queue
+        }
         val track = queue.firstOrNull { it.id == currentId }
             ?: _allTracks.value.firstOrNull { it.id == currentId }
         val index = if (currentId != null) queue.indexOfFirst { it.id == currentId } else -1
@@ -302,6 +311,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         _playerState.update { state ->
             state.copy(
                 currentTrack = track ?: state.currentTrack,
+                queue = queue,
                 currentQueueIndex = if (index >= 0) index else state.currentQueueIndex,
                 isPlaying = controller.isPlaying,
                 positionMs = controller.currentPosition.coerceAtLeast(0L),
@@ -337,6 +347,9 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             }
             preferencesManager.setLibraryFingerprint(fingerprint)
             _allTracks.value = tracks
+            if (mediaController != null && _playerState.value.queue.isEmpty()) {
+                mediaController?.let { syncPlayerStateFromController(it) }
+            }
             // Keep current track metadata synced with newly scanned values
             val tracksById = tracks.associateBy { it.id }
             _playerState.update { state ->
@@ -352,7 +365,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun maybeRestoreLastTrack() {
         if (hasRestoredLastTrack) return
-        val tracks = _allTracks.value
+        val tracks = filteredTracks.value.ifEmpty { _allTracks.value }
         val ctrl = mediaController ?: return
         if (tracks.isEmpty()) return
         if (ctrl.mediaItemCount > 0) {
@@ -366,7 +379,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             val lastId = prefs.lastTrackId ?: return@launch
             val startIndex = tracks.indexOfFirst { it.id == lastId }
             if (startIndex >= 0) {
-                val mediaItems = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
+                val mediaItems = tracks.map { it.toMediaItem() }
                 ctrl.setMediaItems(mediaItems, startIndex, prefs.lastPositionMs.coerceAtLeast(0L))
                 ctrl.prepare()
                 ctrl.pause()
@@ -429,7 +442,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         val ctrl = mediaController ?: return
         viewModelScope.launch {
             runCatching { appContext.startService(Intent(appContext, OnsPlaybackService::class.java)) }
-            val mediaItems = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
+            val mediaItems = tracks.map { it.toMediaItem() }
             ctrl.setMediaItems(mediaItems, safeIndex, 0L)
             ctrl.prepare()
             ctrl.play()
@@ -550,7 +563,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val items = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
+            val items = tracks.map { it.toMediaItem() }
             ctrl.addMediaItems(items)
             _playerState.update { it.copy(queue = it.queue + tracks) }
             showMessage(
@@ -577,7 +590,13 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in currentQueue.indices || index >= ctrl.mediaItemCount) return
         ctrl.removeMediaItem(index)
         val updated = currentQueue.toMutableList().apply { removeAt(index) }
-        _playerState.update { it.copy(queue = updated) }
+        val oldIdx = _playerState.value.currentQueueIndex
+        val nextIdx = when {
+            updated.isEmpty() -> -1
+            index < oldIdx -> (oldIdx - 1).coerceAtLeast(0)
+            else -> ctrl.currentMediaItemIndex.takeIf { it in updated.indices } ?: oldIdx.coerceIn(0, updated.lastIndex)
+        }
+        _playerState.update { it.copy(queue = updated, currentQueueIndex = nextIdx) }
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -848,6 +867,24 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reorderPlaylistTracks(playlistId: Long, orderedTrackIds: List<String>) {
+        if (orderedTrackIds.isEmpty()) return
+        val orderedSet = orderedTrackIds.toSet()
+        _playlists.update { list ->
+            list.map { pl ->
+                if (pl.id == playlistId) {
+                    val merged = orderedTrackIds + pl.trackIds.filter { it !in orderedSet }
+                    pl.copy(trackIds = merged)
+                } else {
+                    pl
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            database.reorderPlaylistTracks(playlistId, orderedTrackIds)
+        }
+    }
+
     fun importFolder(treeUri: Uri) {
         runCatching {
             appContext.contentResolver.takePersistableUriPermission(
@@ -1029,6 +1066,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         audioEffectsManager.release()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
+        runCatching { database.close() }
         super.onCleared()
     }
 
@@ -1061,65 +1099,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-private var cachedDefaultArtworkBytes: ByteArray? = null
-
-private fun getDefaultArtworkBytes(): ByteArray {
-    cachedDefaultArtworkBytes?.let { return it }
-    val size = 256
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#0B2E2B") }
-    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
-
-    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#E2B963")
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
-    }
-    canvas.drawCircle(size / 2f, size / 2f, 92f, ringPaint)
-
-    val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val heights = floatArrayOf(46f, 82f, 114f, 82f, 46f)
-    val colors = intArrayOf(
-        android.graphics.Color.parseColor("#10B981"),
-        android.graphics.Color.parseColor("#E2B963"),
-        android.graphics.Color.WHITE,
-        android.graphics.Color.parseColor("#E2B963"),
-        android.graphics.Color.parseColor("#10B981"),
-    )
-    val barWidth = 14f
-    val gap = 12f
-    val totalWidth = heights.size * barWidth + (heights.size - 1) * gap
-    var x = (size - totalWidth) / 2f
-    heights.forEachIndexed { idx, h ->
-        barPaint.color = colors[idx]
-        val top = (size - h) / 2f
-        canvas.drawRoundRect(x, top, x + barWidth, top + h, 7f, 7f, barPaint)
-        x += barWidth + gap
-    }
-
-    val out = ByteArrayOutputStream()
-    bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
-    bmp.recycle()
-    return out.toByteArray().also { cachedDefaultArtworkBytes = it }
-}
-
-private fun Track.toMediaItem(context: android.content.Context): MediaItem {
-    val artBytes = albumArtUri?.let { artStr ->
-        runCatching {
-            val parsed = Uri.parse(artStr)
-            if (parsed.scheme == "file") {
-                val f = File(parsed.path.orEmpty())
-                if (f.exists() && f.length() in 1..(1024 * 1024)) f.readBytes() else null
-            } else {
-                context.contentResolver.openInputStream(parsed)?.use { stream ->
-                    val bytes = stream.readBytes()
-                    if (bytes.size <= 1024 * 1024) bytes else null
-                }
-            }
-        }.getOrNull()
-    } ?: getDefaultArtworkBytes()
-
+private fun Track.toMediaItem(): MediaItem {
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
         .setDisplayTitle(title)
@@ -1130,7 +1110,6 @@ private fun Track.toMediaItem(context: android.content.Context): MediaItem {
         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
         .apply {
             albumArtUri?.let { setArtworkUri(Uri.parse(it)) }
-            setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
         .build()
 

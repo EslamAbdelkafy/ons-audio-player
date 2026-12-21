@@ -105,12 +105,12 @@ fun LibraryScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val activeGroupTracks = remember(tracks, selectedGroupKey) {
+    val activeGroupTracks = remember(tracks, selectedGroupKey, strings) {
         val (tab, key) = selectedGroupKey ?: return@remember emptyList()
         when (tab) {
             LibraryTab.FOLDERS -> tracks.filter { it.folderName == key }
-            LibraryTab.ARTISTS -> tracks.filter { it.artist == key }
-            LibraryTab.ALBUMS -> tracks.filter { it.album == key }
+            LibraryTab.ARTISTS -> tracks.filter { strings.displayArtist(it.artist) == key }
+            LibraryTab.ALBUMS -> tracks.filter { strings.displayAlbum(it.album) == key }
             LibraryTab.TRACKS -> tracks
         }
     }
@@ -448,8 +448,8 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.ARTISTS -> {
-                    val artists = remember(tracks) {
-                        tracks.groupBy { it.artist }.entries.sortedBy { it.key.lowercase() }
+                    val artists = remember(tracks, strings) {
+                        tracks.groupBy { strings.displayArtist(it.artist) }.entries.sortedBy { it.key.lowercase() }
                     }
                     GroupedCollectionList(
                         groups = artists.map { it.key to it.value },
@@ -459,8 +459,8 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.ALBUMS -> {
-                    val albums = remember(tracks) {
-                        tracks.groupBy { it.album }.entries.sortedBy { it.key.lowercase() }
+                    val albums = remember(tracks, strings) {
+                        tracks.groupBy { strings.displayAlbum(it.album) }.entries.sortedBy { it.key.lowercase() }
                     }
                     GroupedCollectionList(
                         groups = albums.map { it.key to it.value },

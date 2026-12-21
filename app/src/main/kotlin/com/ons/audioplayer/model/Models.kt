@@ -158,3 +158,13 @@ fun formatFileSize(bytes: Long): String {
         String.format(Locale.US, "%.0f KB", kb)
     }
 }
+
+fun <T> reorderList(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex == toIndex || fromIndex !in items.indices || toIndex !in items.indices) {
+        return items
+    }
+    val mutable = items.toMutableList()
+    val moved = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, moved)
+    return mutable
+}
