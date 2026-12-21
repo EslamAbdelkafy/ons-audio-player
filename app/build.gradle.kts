@@ -1,8 +1,38 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+  if (keystorePropertiesFile.exists()) {
+    FileInputStream(keystorePropertiesFile).use { load(it) }
+  }
+}
+
+val signingStorePath = keystoreProperties.getProperty("storeFile")
+  ?: System.getenv("SIGNING_STORE_FILE")
+val signingStoreFile = signingStorePath?.takeIf { it.isNotBlank() }?.let { path ->
+  val f = File(path)
+  if (f.isAbsolute) f else rootProject.file(path)
+}
+val signingStorePassword = keystoreProperties.getProperty("storePassword")
+  ?: System.getenv("SIGNING_STORE_PASSWORD")
+val signingKeyAlias = keystoreProperties.getProperty("keyAlias")
+  ?: System.getenv("SIGNING_KEY_ALIAS")
+val signingKeyPassword = keystoreProperties.getProperty("keyPassword")
+  ?: System.getenv("SIGNING_KEY_PASSWORD")
+
+val hasReleaseSigning = signingStoreFile != null &&
+  signingStoreFile.exists() &&
+  !signingStorePassword.isNullOrBlank() &&
+  !signingKeyAlias.isNullOrBlank() &&
+  !signingKeyPassword.isNullOrBlank()
 
 android {
   namespace = "com.ons.audioplayer"
@@ -11,13 +41,32 @@ android {
     applicationId = "com.ons.audioplayer"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.1.3"
+    versionCode = 6
+    versionName = "1.1.4"
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = signingStoreFile
+        storePassword = signingStorePassword
+        keyAlias = signingKeyAlias
+        keyPassword = signingKeyPassword
+      }
+    }
   }
 
   buildTypes {
+    debug {
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
+    }
     release {
       isMinifyEnabled = false
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

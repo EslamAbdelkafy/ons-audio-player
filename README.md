@@ -18,7 +18,7 @@
 
 مع كل `push` على فرع `main`، يقوم GitHub Actions تلقائياً بـ:
 1. تشغيل الاختبارات التلقائية (`./gradlew testDebugUnitTest`).
-2. بناء حزمة الأندرويد (`./gradlew assembleDebug`).
-3. رفع ملف `app-debug.apk` في قسم **Actions → Artifacts** للتحميل المباشر.
+2. بناء حزمة الأندرويد الموقّعة بمفتاح ثابت وموحّد (`./gradlew assembleRelease`).
+3. رفع ملف `ons-audio-player.apk` في قسم **Actions → Artifacts** للتحميل المباشر.
 
 كما يمكنك إنشاء إصدار جاهز في **Releases** تلقائياً عند دفع وسم إصدار مثل `v1.0.0`.
