@@ -35,8 +35,6 @@ data class UserPreferences(
     val lastPositionMs: Long = 0L,
     val hideShortClips: Boolean = true,
     val hideWhatsAppAudio: Boolean = true,
-    val inAppIslandEnabled: Boolean = true,
-    val floatingIslandEnabled: Boolean = false,
     val playerLayoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.SPACIOUS,
     val lastLibraryFingerprint: String = "",
 )
@@ -59,8 +57,6 @@ class PreferencesManager(private val context: Context) {
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val HIDE_SHORT_CLIPS = booleanPreferencesKey("hide_short_clips")
         val HIDE_WHATSAPP_AUDIO = booleanPreferencesKey("hide_whatsapp_audio")
-        val IN_APP_ISLAND = booleanPreferencesKey("in_app_island")
-        val FLOATING_ISLAND = booleanPreferencesKey("floating_island")
         val PLAYER_LAYOUT = stringPreferencesKey("player_layout_style")
         val LIBRARY_FINGERPRINT = stringPreferencesKey("library_fingerprint")
     }
@@ -87,8 +83,6 @@ class PreferencesManager(private val context: Context) {
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
             hideShortClips = prefs[Keys.HIDE_SHORT_CLIPS] ?: true,
             hideWhatsAppAudio = prefs[Keys.HIDE_WHATSAPP_AUDIO] ?: true,
-            inAppIslandEnabled = prefs[Keys.IN_APP_ISLAND] ?: true,
-            floatingIslandEnabled = prefs[Keys.FLOATING_ISLAND] ?: false,
             playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT]?.let { runCatching { PlayerLayoutStyle.valueOf(it) }.getOrNull() }
                 ?: PlayerLayoutStyle.SPACIOUS,
             lastLibraryFingerprint = prefs[Keys.LIBRARY_FINGERPRINT] ?: "",
@@ -145,14 +139,6 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setHideWhatsAppAudio(hide: Boolean) {
         context.onsDataStore.edit { it[Keys.HIDE_WHATSAPP_AUDIO] = hide }
-    }
-
-    suspend fun setInAppIslandEnabled(enabled: Boolean) {
-        context.onsDataStore.edit { it[Keys.IN_APP_ISLAND] = enabled }
-    }
-
-    suspend fun setFloatingIslandEnabled(enabled: Boolean) {
-        context.onsDataStore.edit { it[Keys.FLOATING_ISLAND] = enabled }
     }
 
     suspend fun setPlayerLayoutStyle(style: PlayerLayoutStyle) {

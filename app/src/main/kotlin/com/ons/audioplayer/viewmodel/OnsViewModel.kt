@@ -4,9 +4,11 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentSender
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.net.Uri
-import android.provider.Settings
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
@@ -39,7 +41,6 @@ import com.ons.audioplayer.model.ThemeMode
 import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.VisualizerStyle
 import com.ons.audioplayer.service.AudioSessionHolder
-import com.ons.audioplayer.service.DynamicIslandOverlayService
 import com.ons.audioplayer.service.OnsPlaybackService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 sealed interface PendingFileAction {
@@ -127,7 +129,6 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     init {
         connectToPlaybackService()
         observeAudioSessionAndEffects()
-        observeFloatingIslandPreference()
         startPositionAndVisualizerLoop()
         loadInitialData()
     }
@@ -158,18 +159,6 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (cached.isEmpty() || currentFp != prefs.lastLibraryFingerprint) {
                 scanLibrary(showSpinner = cached.isEmpty())
-            }
-        }
-    }
-
-    private fun observeFloatingIslandPreference() {
-        viewModelScope.launch {
-            preferences.collect { prefs ->
-                if (prefs.floatingIslandEnabled && Settings.canDrawOverlays(appContext)) {
-                    DynamicIslandOverlayService.start(appContext)
-                } else {
-                    DynamicIslandOverlayService.stop(appContext)
-                }
             }
         }
     }
@@ -439,6 +428,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val ctrl = mediaController ?: return
         viewModelScope.launch {
+            runCatching { appContext.startService(Intent(appContext, OnsPlaybackService::class.java)) }
             val mediaItems = withContext(Dispatchers.IO) { tracks.map { it.toMediaItem(appContext) } }
             ctrl.setMediaItems(mediaItems, safeIndex, 0L)
             ctrl.prepare()
@@ -478,6 +468,7 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         if (ctrl.isPlaying) {
             ctrl.pause()
         } else {
+            runCatching { appContext.startService(Intent(appContext, OnsPlaybackService::class.java)) }
             ctrl.play()
         }
     }
@@ -1017,21 +1008,6 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setInAppIslandEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesManager.setInAppIslandEnabled(enabled) }
-    }
-
-    fun setFloatingIslandEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesManager.setFloatingIslandEnabled(enabled)
-            if (enabled && Settings.canDrawOverlays(appContext)) {
-                DynamicIslandOverlayService.start(appContext)
-            } else {
-                DynamicIslandOverlayService.stop(appContext)
-            }
-        }
-    }
-
     fun setPlayerLayoutStyle(style: PlayerLayoutStyle) {
         viewModelScope.launch { preferencesManager.setPlayerLayoutStyle(style) }
     }
@@ -1085,6 +1061,49 @@ class OnsViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
+private var cachedDefaultArtworkBytes: ByteArray? = null
+
+private fun getDefaultArtworkBytes(): ByteArray {
+    cachedDefaultArtworkBytes?.let { return it }
+    val size = 256
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#0B2E2B") }
+    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#E2B963")
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    canvas.drawCircle(size / 2f, size / 2f, 92f, ringPaint)
+
+    val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val heights = floatArrayOf(46f, 82f, 114f, 82f, 46f)
+    val colors = intArrayOf(
+        android.graphics.Color.parseColor("#10B981"),
+        android.graphics.Color.parseColor("#E2B963"),
+        android.graphics.Color.WHITE,
+        android.graphics.Color.parseColor("#E2B963"),
+        android.graphics.Color.parseColor("#10B981"),
+    )
+    val barWidth = 14f
+    val gap = 12f
+    val totalWidth = heights.size * barWidth + (heights.size - 1) * gap
+    var x = (size - totalWidth) / 2f
+    heights.forEachIndexed { idx, h ->
+        barPaint.color = colors[idx]
+        val top = (size - h) / 2f
+        canvas.drawRoundRect(x, top, x + barWidth, top + h, 7f, 7f, barPaint)
+        x += barWidth + gap
+    }
+
+    val out = ByteArrayOutputStream()
+    bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+    bmp.recycle()
+    return out.toByteArray().also { cachedDefaultArtworkBytes = it }
+}
+
 private fun Track.toMediaItem(context: android.content.Context): MediaItem {
     val artBytes = albumArtUri?.let { artStr ->
         runCatching {
@@ -1099,17 +1118,19 @@ private fun Track.toMediaItem(context: android.content.Context): MediaItem {
                 }
             }
         }.getOrNull()
-    }
+    } ?: getDefaultArtworkBytes()
 
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
+        .setDisplayTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
+        .setIsPlayable(true)
+        .setIsBrowsable(false)
+        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
         .apply {
             albumArtUri?.let { setArtworkUri(Uri.parse(it)) }
-            if (artBytes != null) {
-                setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            }
+            setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
         .build()
 

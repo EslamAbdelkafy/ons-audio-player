@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -53,7 +52,6 @@ import com.ons.audioplayer.model.Track
 import com.ons.audioplayer.model.VisualizerStyle
 import com.ons.audioplayer.ui.components.AddToPlaylistSheet
 import com.ons.audioplayer.ui.components.DeleteConfirmDialog
-import com.ons.audioplayer.ui.components.DynamicIslandPill
 import com.ons.audioplayer.ui.components.EditTrackDialog
 import com.ons.audioplayer.ui.components.EqualizerSheet
 import com.ons.audioplayer.ui.components.MiniPlayerBar
@@ -102,22 +100,13 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
         )
     }
 
-    var hasOverlayPermission by remember {
-        mutableStateOf(Settings.canDrawOverlays(context))
-    }
-
-    // Re-check permissions when returning from Android System Settings (Overlay / Notifications)
+    // Re-check permissions when returning from Android System Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasAudioPermission = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
                 hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                val overlayNow = Settings.canDrawOverlays(context)
-                if (overlayNow && !hasOverlayPermission) {
-                    viewModel.setFloatingIslandEnabled(true)
-                }
-                hasOverlayPermission = overlayNow
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -291,29 +280,12 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
                     }
                 },
             ) { innerPadding ->
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    // In-App Dynamic Island Pill
-                    val activeTrack = playerState.currentTrack
-                    if (preferences.inAppIslandEnabled && activeTrack != null && !isPlayerExpanded) {
-                        DynamicIslandPill(
-                            track = activeTrack,
-                            isPlaying = playerState.isPlaying,
-                            positionMs = playerState.positionMs,
-                            durationMs = playerState.durationMs,
-                            magnitudes = playerState.visualizerMagnitudes,
-                            onTogglePlayPause = viewModel::togglePlayPause,
-                            onSkipNext = viewModel::skipNext,
-                            onSkipPrevious = viewModel::skipPrevious,
-                            onOpenFullPlayer = { isPlayerExpanded = true },
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        when (currentDestination) {
+                    when (currentDestination) {
                             MainDestination.LIBRARY -> LibraryScreen(
                                 tracks = filteredTracks,
                                 currentTrackId = playerState.currentTrack?.id,
@@ -368,20 +340,10 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
                                 importedSources = importedSources,
                                 isLiveVisualizer = playerState.isUsingLiveVisualizer,
                                 hasNotificationPermission = hasNotificationPermission,
-                                hasOverlayPermission = hasOverlayPermission,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectTheme = viewModel::setThemeMode,
                                 onSelectPlayerLayout = viewModel::setPlayerLayoutStyle,
                                 onSelectVisualizerStyle = viewModel::setVisualizerStyle,
-                                onToggleInAppIsland = viewModel::setInAppIslandEnabled,
-                                onToggleFloatingIsland = viewModel::setFloatingIslandEnabled,
-                                onRequestOverlayPermission = {
-                                    val intent = Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}"),
-                                    )
-                                    runCatching { context.startActivity(intent) }
-                                },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         permissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
@@ -391,6 +353,12 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
                                         }
                                         runCatching { context.startActivity(intent) }
                                     }
+                                },
+                                onOpenNotificationSettings = {
+                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                    runCatching { context.startActivity(intent) }
                                 },
                                 onToggleHideShortClips = viewModel::setHideShortClips,
                                 onToggleHideWhatsApp = viewModel::setHideWhatsAppAudio,
@@ -402,7 +370,6 @@ fun OnsApp(viewModel: OnsViewModel = viewModel()) {
                                     recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                             )
-                        }
                     }
                 }
             }

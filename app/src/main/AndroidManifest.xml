@@ -10,14 +10,11 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
-    <!-- Background media playback, wake lock & notifications -->
+    <!-- Background media playback, wake lock & system media notifications -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-
-    <!-- Optional floating Dynamic Island overlay -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Audio effects & real-time FFT visualizer -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -42,18 +39,25 @@
             </intent-filter>
         </activity>
 
+        <!-- Native Android Media3 MediaSessionService for System Media Controls, Lockscreen & OEM Dynamic Island -->
         <service
             android:name=".service.OnsPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 
-        <service
-            android:name=".service.DynamicIslandOverlayService"
-            android:exported="false" />
+        <!-- Hardware / Bluetooth / System Media Button Receiver -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

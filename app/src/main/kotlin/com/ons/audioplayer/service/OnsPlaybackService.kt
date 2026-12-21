@@ -1,5 +1,6 @@
 package com.ons.audioplayer.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,7 +9,6 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,7 +25,7 @@ class OnsPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
+        ensureMediaNotificationChannel()
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
@@ -57,18 +57,6 @@ class OnsPlaybackService : MediaSessionService() {
                         AudioSessionHolder.update(audioSessionId)
                     }
                 }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    publishSnapshot(player)
-                }
-
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    publishSnapshot(player)
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    publishSnapshot(player)
-                }
             },
         )
 
@@ -82,38 +70,33 @@ class OnsPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val session = MediaSession.Builder(this, player)
             .setSessionActivity(sessionPendingIntent)
             .build()
+        mediaSession = session
+        addSession(session)
     }
 
-    private fun publishSnapshot(player: Player) {
-        val item = player.currentMediaItem
-        val meta = item?.mediaMetadata
-        AudioSessionHolder.updateSnapshot(
-            PlaybackSnapshot(
-                title = meta?.title?.toString().orEmpty(),
-                artist = meta?.artist?.toString().orEmpty(),
-                artworkUri = meta?.artworkUri?.toString(),
-                isPlaying = player.isPlaying,
-                hasActiveTrack = item != null,
-            ),
-        )
-    }
-
-    private fun ensureNotificationChannel() {
+    /**
+     * Creates a silent, high-visibility media notification channel so Android SystemUI,
+     * Lock Screen, and OEM Dynamic Islands (HyperOS, OneUI Now Bar, Live Alerts) recognize
+     * and display playback controls like the phone's official music player.
+     */
+    private fun ensureMediaNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
-            val existing = manager.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     getString(R.string.notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW,
+                    NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "Media playback controls and lockscreen notification for Ons"
+                    description = "System media playback controls for Ons"
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
                     setShowBadge(false)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -142,7 +125,7 @@ class OnsPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        const val CHANNEL_ID = "ons_media_playback_channel"
+        const val CHANNEL_ID = "ons_media_controls_v2"
         const val NOTIFICATION_ID = 1001
     }
 }

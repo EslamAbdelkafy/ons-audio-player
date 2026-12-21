@@ -49,15 +49,12 @@ fun SettingsScreen(
     importedSources: List<OnsDatabase.ImportedSource>,
     isLiveVisualizer: Boolean,
     hasNotificationPermission: Boolean,
-    hasOverlayPermission: Boolean,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectPlayerLayout: (PlayerLayoutStyle) -> Unit,
     onSelectVisualizerStyle: (VisualizerStyle) -> Unit,
-    onToggleInAppIsland: (Boolean) -> Unit,
-    onToggleFloatingIsland: (Boolean) -> Unit,
-    onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onToggleHideShortClips: (Boolean) -> Unit,
     onToggleHideWhatsApp: (Boolean) -> Unit,
     onRescanLibrary: () -> Unit,
@@ -100,90 +97,36 @@ fun SettingsScreen(
             }
         }
 
-        // Notifications & Dynamic Island
+        // Native System Media Notification & Dynamic Island
         item {
             SettingsCard(title = strings.dynamicIslandSection) {
-                // Notification status
+                Text(strings.notificationsTitle, style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (hasNotificationPermission) strings.notificationsGrantedSub else strings.notificationsDeniedSub,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.notificationsTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = if (hasNotificationPermission) strings.notificationsGrantedSub else strings.notificationsDeniedSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                     if (!hasNotificationPermission) {
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(onClick = onRequestNotificationPermission) {
+                        FilledTonalButton(
+                            onClick = onRequestNotificationPermission,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Icon(Icons.Rounded.NotificationsActive, null)
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(strings.enableNotifications)
                         }
                     }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // In-app Dynamic Island
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.inAppIslandTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = strings.inAppIslandSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = preferences.inAppIslandEnabled,
-                        onCheckedChange = onToggleInAppIsland,
-                    )
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // System-wide Floating Dynamic Island
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.floatingIslandTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = strings.floatingIslandSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = preferences.floatingIslandEnabled && hasOverlayPermission,
-                        onCheckedChange = { wantEnable ->
-                            if (wantEnable && !hasOverlayPermission) {
-                                onRequestOverlayPermission()
-                            } else {
-                                onToggleFloatingIsland(wantEnable)
-                            }
-                        },
-                    )
-                }
-
-                if (!hasOverlayPermission) {
-                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = onRequestOverlayPermission,
-                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onOpenNotificationSettings,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text(strings.grantOverlayPermission)
+                        Text(strings.openNotificationSettings)
                     }
                 }
             }
