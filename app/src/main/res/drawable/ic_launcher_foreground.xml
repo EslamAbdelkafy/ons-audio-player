@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Decorative subtle gold octagonal star ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E2B963"
+        android:strokeWidth="2.5"
+        android:pathData="M54,24 L75,33 L84,54 L75,75 L54,84 L33,75 L24,54 L33,33 Z" />
+    <!-- Sound wave bars representing serene audio -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M37,47 L41,47 L41,61 L37,61 Z" />
+    <path
+        android:fillColor="#E2B963"
+        android:pathData="M45,39 L49,39 L49,69 L45,69 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52,33 L56,33 L56,75 L52,75 Z" />
+    <path
+        android:fillColor="#E2B963"
+        android:pathData="M59,39 L63,39 L63,69 L59,69 Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M67,47 L71,47 L71,61 L67,61 Z" />
+</vector>
