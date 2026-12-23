@@ -10,7 +10,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -322,37 +326,70 @@ private class OnsMediaNotificationProvider(
     private fun getOrCreateFallbackBitmap(): Bitmap {
         fallbackBitmap?.let { return it }
         val size = 256
+        val s = size / 108f
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B2E2B") }
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                size.toFloat(),
+                size.toFloat(),
+                intArrayOf(
+                    Color.parseColor("#0F241D"),
+                    Color.parseColor("#07110E"),
+                    Color.parseColor("#050807"),
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E2B963")
-            style = Paint.Style.STROKE
-            strokeWidth = 6f
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                54f * s,
+                54f * s,
+                40f * s,
+                Color.parseColor("#3034D399"),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP,
+            )
         }
-        canvas.drawCircle(size / 2f, size / 2f, 92f, ringPaint)
+        canvas.drawCircle(54f * s, 54f * s, 40f * s, glowPaint)
 
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val heights = floatArrayOf(46f, 82f, 114f, 82f, 46f)
-        val colors = intArrayOf(
-            Color.parseColor("#10B981"),
-            Color.parseColor("#E2B963"),
-            Color.WHITE,
-            Color.parseColor("#E2B963"),
-            Color.parseColor("#10B981"),
-        )
-        val barWidth = 14f
-        val gap = 12f
-        val totalWidth = heights.size * barWidth + (heights.size - 1) * gap
-        var x = (size - totalWidth) / 2f
-        heights.forEachIndexed { idx, h ->
-            barPaint.color = colors[idx]
-            val top = (size - h) / 2f
-            canvas.drawRoundRect(x, top, x + barWidth, top + h, 7f, 7f, barPaint)
-            x += barWidth + gap
+        // Headphone band
+        val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 6.2f * s
+            strokeCap = Paint.Cap.ROUND
         }
+        val arcRect = RectF(29f * s, 32f * s, 79f * s, 82f * s)
+        canvas.drawArc(arcRect, 180f, 180f, false, bandPaint)
+
+        // Ear cups
+        val cupPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#34D399")
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(RectF(24f * s, 52f * s, 35f * s, 75f * s), 5.5f * s, 5.5f * s, cupPaint)
+        canvas.drawRoundRect(RectF(73f * s, 52f * s, 84f * s, 75f * s), 5.5f * s, 5.5f * s, cupPaint)
+
+        // Harmonic wave bars
+        val sideBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#A7F3D0")
+            style = Paint.Style.FILL
+        }
+        val centerBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(RectF(42f * s, 53f * s, 46.5f * s, 68f * s), 2.25f * s, 2.25f * s, sideBarPaint)
+        canvas.drawRoundRect(RectF(51.75f * s, 45f * s, 56.25f * s, 72f * s), 2.25f * s, 2.25f * s, centerBarPaint)
+        canvas.drawRoundRect(RectF(61.5f * s, 53f * s, 66f * s, 68f * s), 2.25f * s, 2.25f * s, sideBarPaint)
+
         fallbackBitmap = bmp
         return bmp
     }
